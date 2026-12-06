@@ -32,7 +32,7 @@ export default defineConfig({
         quality: '78',
       }),
     }),
-    spaRoutes(['about']),
+    spaRoutes(['about', 'briefing']),
   ],
   base: '/',
 });

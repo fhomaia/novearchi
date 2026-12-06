@@ -11,6 +11,7 @@ import Headers from './components/Header';
 import Projects from './components/Projects';
 import Footer from './components/Footer';
 import Contact from './components/Contact';
+import Briefing from './components/Briefing';
 
 const ScrollManager: React.FC = () => {
   const { hash, key } = useLocation();
@@ -99,6 +100,8 @@ const App: React.FC = () => {
           <Route path="/" element={<Home />} />
           <Route path="/about" element={<AboutProposalTwo />} />
         </Route>
+        {/* Standalone: no site header, footer or smooth scroll */}
+        <Route path="/briefing" element={<Briefing />} />
       </Routes>
     </Router>
   )
