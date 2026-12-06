@@ -30,7 +30,7 @@
     "ADMIN_HOST": "admin.9arquitetura.com.br",
     // Cloudflare Access in front of ADMIN_HOST; the AUD tag comes from the Access application
     "ACCESS_TEAM_DOMAIN": "novearquitetura.cloudflareaccess.com",
-    "ACCESS_AUD": ""
+    "ACCESS_AUD": "75f60a58eaff166d7f8515946dc3482826c74a6661eb5e9b05d541eb82a88475"
   },
   "routes": [{ "pattern": "admin.9arquitetura.com.br", "custom_domain": true }],
   // The public form posts to the workers.dev address (VITE_BRIEFING_API_URL); keep it on
