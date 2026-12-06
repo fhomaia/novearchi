@@ -1,5 +1,6 @@
 import { chapters, type AnswerValue, type Answers, type Person } from '../../src/briefing/questions';
 import { pendingQuestions } from '../../src/briefing/answers';
+import { parseHidden } from '../../src/briefing/visibility';
 import { briefingPdf } from './pdf';
 import { briefingEmail, briefingFilename } from './email';
 import { handleAdmin } from './admin';
@@ -61,6 +62,8 @@ async function handleBriefing(request: Request, env: Env, url: URL): Promise<Res
       email: invite.email,
       telefone: invite.telefone,
       answered: invite.answered_at !== null,
+      // Questions the office chose not to ask: the form skips them
+      hidden: parseHidden(invite.hidden) ?? [],
     });
   }
   if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
@@ -86,12 +89,13 @@ async function handleBriefing(request: Request, env: Env, url: URL): Promise<Res
   if (!invite) return json({ error: 'invalid_invite' }, 404);
   if (invite.answered_at) return json({ error: 'already_answered' }, 409);
 
-  const cleaned = cleanAnswers(body.answers);
+  const hidden = parseHidden(invite.hidden) ?? [];
+  const cleaned = cleanAnswers(body.answers, new Set(hidden));
   if (!cleaned) return json({ error: 'invalid_answers' }, 400);
   // The contact is the one the office registered with the link (the form doesn't ask for it)
   const answers: Answers = { ...cleaned, nome: invite.nome, telefone: invite.telefone, email: invite.email };
   // Same rules as the page, so a tampered request cannot skip required questions
-  const pending = pendingQuestions(answers);
+  const pending = pendingQuestions(answers, hidden);
   if (pending.length > 0) return json({ error: 'missing_answers', fields: pending.map((q) => q.id) }, 422);
 
   const id = invite.id;
@@ -108,7 +112,7 @@ async function handleBriefing(request: Request, env: Env, url: URL): Promise<Res
   // who would otherwise send it again and create a duplicate.
   let emailError: string | null = null;
   try {
-    const pdf = await briefingPdf(answers, submittedAt);
+    const pdf = await briefingPdf(answers, submittedAt, hidden);
     await sendEmail(env, answers, pdf, submittedAt);
   } catch (e) {
     emailError = e instanceof Error ? e.message : String(e);
@@ -127,12 +131,13 @@ interface Invite {
   email: string;
   telefone: string;
   answered_at: string | null;
+  hidden: string;
 }
 
 async function findInvite(env: Env, token: string | null): Promise<Invite | null> {
   // Tokens are 32 url-safe characters (see newToken in admin.ts)
   if (!token || !/^[A-Za-z0-9_-]{32}$/.test(token)) return null;
-  return env.DB.prepare('SELECT id, nome, email, telefone, answered_at FROM briefings WHERE token = ?1')
+  return env.DB.prepare('SELECT id, nome, email, telefone, answered_at, hidden FROM briefings WHERE token = ?1')
     .bind(token)
     .first<Invite>();
 }
@@ -153,13 +158,13 @@ async function verifyTurnstile(token: string, secret: string, ip: string | null)
   return result.success === true;
 }
 
-/** Keeps only known questions with values of the expected shape, trimmed to sane sizes */
-function cleanAnswers(input: unknown): Answers | null {
+/** Keeps only known, asked questions with values of the expected shape, trimmed to sane sizes */
+function cleanAnswers(input: unknown, hidden: Set<string>): Answers | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const text = (v: unknown) => String(v ?? '').slice(0, MAX_TEXT);
   const answers: Answers = {};
   for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
-    if (!KNOWN_KEYS.has(key)) continue;
+    if (!KNOWN_KEYS.has(key) || hidden.has(key.replace(/_extra$/, ''))) continue;
     let clean: AnswerValue | null = null;
     if (typeof value === 'string') clean = text(value);
     else if (typeof value === 'number' && Number.isFinite(value)) clean = value;

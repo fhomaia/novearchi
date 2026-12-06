@@ -4,9 +4,11 @@ import { api, ApiError, pdfUrl, type Briefing, type BriefingChanges } from '../a
 import { useSession } from '../session';
 import { Icon } from '../icons';
 import { dateLong, firstName } from '../format';
-import { inviteLink, inviteMessage, statusOf } from '../status';
+import { emailInvite, inviteLink, inviteMessage, statusOf, whatsappInvite } from '../status';
 import StatusChip from '../StatusChip';
-import { chapters } from '../../../src/briefing/questions';
+import { visibleChapters } from '../../../src/briefing/visibility';
+import QuestionPicker from '../QuestionPicker';
+import { minutesOf, questionsSummary } from '../questions';
 import { formatAnswer, labelFor } from '../../../src/briefing/answers';
 import { whatsappLink } from '../../../src/briefing/contact';
 
@@ -133,9 +135,17 @@ export default function BriefingDetail() {
       <div className="detail-grid">
         <div className="detail-answers">
           {answers ? (
-            <Answers answers={answers} />
+            <>
+              {briefing.hidden.length > 0 && (
+                <p className="muted small asked-note">Perguntas deste briefing: {questionsSummary(briefing.hidden)}.</p>
+              )}
+              <Answers answers={answers} hidden={briefing.hidden} />
+            </>
           ) : briefing.token ? (
-            <InvitePanel briefing={briefing} onSave={save} />
+            <>
+              <InvitePanel briefing={briefing} onSave={save} />
+              <QuestionsPanel key={briefing.id} hidden={briefing.hidden} onSave={(hidden) => save({ hidden })} />
+            </>
           ) : null}
         </div>
 
@@ -176,11 +186,11 @@ export default function BriefingDetail() {
   );
 }
 
-function Answers({ answers }: { answers: NonNullable<Briefing['answers']> }) {
+function Answers({ answers, hidden }: { answers: NonNullable<Briefing['answers']>; hidden: string[] }) {
   const name = firstName(String(answers.nome ?? ''));
   return (
     <>
-      {chapters.map((chapter) => {
+      {visibleChapters(hidden).map((chapter) => {
         const rows = chapter.questions.map((q) => ({ q, text: formatAnswer(q, answers) })).filter((r) => r.text);
         if (!rows.length) return null;
         return (
@@ -201,14 +211,71 @@ function Answers({ answers }: { answers: NonNullable<Briefing['answers']> }) {
   );
 }
 
+/** Which questions the client will see; they can change until the briefing is answered */
+function QuestionsPanel({ hidden, onSave }: { hidden: string[]; onSave: (hidden: string[]) => Promise<unknown> }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(hidden);
+  const [state, setState] = useState<Saving>('idle');
+
+  const submit = async () => {
+    setState('saving');
+    try {
+      await onSave(draft);
+      setState('idle');
+      setEditing(false);
+    } catch {
+      setState('error');
+    }
+  };
+
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Perguntas</h2>
+        {!editing && (
+          <button type="button" className="btn-small" onClick={() => setEditing(true)}>
+            Alterar
+          </button>
+        )}
+      </div>
+      <p className="muted small">{questionsSummary(editing ? draft : hidden)}</p>
+      {editing && (
+        <>
+          <p className="muted small">
+            O cliente vê a mudança ao abrir o link. Se ele já começou a responder, as respostas dadas ficam salvas.
+          </p>
+          <QuestionPicker hidden={draft} onChange={setDraft} />
+          {state === 'error' && <p className="error small">Não foi possível salvar. Tente de novo.</p>}
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-outline btn-compact"
+              onClick={() => {
+                setDraft(hidden);
+                setEditing(false);
+                setState('idle');
+              }}
+            >
+              Cancelar
+            </button>
+            <button type="button" className="btn btn-orange btn-compact" disabled={state === 'saving'} onClick={submit}>
+              {state === 'saving' ? 'Salvando…' : 'Salvar perguntas'}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** The personal link and the ways to send it; any of them marks the briefing as sent */
 function InvitePanel({ briefing, onSave }: { briefing: Briefing; onSave: (c: BriefingChanges) => Promise<unknown> }) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(false);
   const token = briefing.token!;
   const link = inviteLink(token);
-  const message = inviteMessage(briefing.nome, token);
-  const wa = whatsappLink(briefing.telefone);
+  const message = inviteMessage(briefing.nome, token, minutesOf(briefing.hidden));
+  const wa = whatsappInvite(briefing.telefone, message);
 
   const markSent = () => {
     if (briefing.sent_at) return;
@@ -241,7 +308,7 @@ function InvitePanel({ briefing, onSave }: { briefing: Briefing; onSave: (c: Bri
         {wa ? (
           <a
             className="btn btn-blue"
-            href={`${wa}?text=${encodeURIComponent(message)}`}
+            href={wa}
             target="_blank"
             rel="noreferrer"
             onClick={markSent}
@@ -255,7 +322,7 @@ function InvitePanel({ briefing, onSave }: { briefing: Briefing; onSave: (c: Bri
         {briefing.email && (
           <a
             className="btn btn-outline"
-            href={`mailto:${briefing.email}?subject=${encodeURIComponent('Briefing do seu projeto · Nove Arquitetura')}&body=${encodeURIComponent(message)}`}
+            href={emailInvite(briefing.email, message)}
             onClick={markSent}
           >
             <Icon name="mail" size={18} />

@@ -22,6 +22,20 @@ export interface BriefingItem {
 export interface Briefing extends Omit<BriefingItem, 'orcamento' | 'orcamento_extra' | 'inicio' | 'estilo'> {
   answers: Answers | null;
   notes: string;
+  /** Question ids the office chose not to ask */
+  hidden: string[];
+}
+
+/** One briefing as the profile charts see it: dates and the answers they count, no contact */
+export interface ProfileRow {
+  created_at: string;
+  sent_at: string | null;
+  answered_at: string | null;
+  /** Made in the admin area with a personal link (imported ones were not) */
+  invited: boolean;
+  /** Age of whoever filled the form, as typed */
+  idade: string | null;
+  answers: Answers | null;
 }
 
 export interface BriefingChanges {
@@ -31,9 +45,14 @@ export interface BriefingChanges {
   nome?: string;
   telefone?: string;
   email?: string;
+  /** Only while the briefing is not answered */
+  hidden?: string[];
 }
 
-type Saved = Pick<Briefing, 'notes' | 'sent_at' | 'seen_at' | 'nome' | 'email' | 'telefone' | 'updated_at'>;
+type Saved = Pick<
+  Briefing,
+  'notes' | 'sent_at' | 'seen_at' | 'nome' | 'email' | 'telefone' | 'hidden' | 'updated_at'
+>;
 
 export class ApiError extends Error {
   constructor(public status: number) {
@@ -61,10 +80,11 @@ export const api = {
   me: () => request<{ email: string; name: string | null }>('/me'),
   briefings: () => request<{ briefings: BriefingItem[] }>('/briefings').then((r) => r.briefings),
   briefing: (id: string) => request<{ briefing: Briefing }>(`/briefings/${id}`).then((r) => r.briefing),
-  create: (contact: { nome: string; telefone: string; email: string }) =>
-    request<{ id: string }>('/briefings', { method: 'POST', body: JSON.stringify(contact) }),
+  create: (contact: { nome: string; telefone: string; email: string; hidden: string[] }) =>
+    request<{ id: string; token: string }>('/briefings', { method: 'POST', body: JSON.stringify(contact) }),
   update: (id: string, changes: BriefingChanges) =>
     request<Saved>(`/briefings/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }),
+  profile: () => request<{ rows: ProfileRow[] }>('/profile').then((r) => r.rows),
   remove: (id: string) => request<{ ok: true }>(`/briefings/${id}`, { method: 'DELETE' }),
 };
 

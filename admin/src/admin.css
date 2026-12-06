@@ -336,3 +336,51 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
 .modal-head h2 { font-family: var(--serif); font-weight: 400; font-size: 30px; color: var(--blue); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .icon-btn { width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--bg); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+
+/* Question picker: template chips, then chapters with their questions */
+.modal-wide { max-width: 620px; max-height: calc(100vh - 40px); overflow-y: auto; }
+.picker-box { border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.picker-summary { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px 10px; font-size: 14px; }
+.picker-box .picker { padding: 0 14px 14px; }
+.picker { display: flex; flex-direction: column; gap: 10px; }
+.picker-hint { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.link-button { border: 0; background: none; padding: 0; color: var(--orange); font-weight: 500; font-size: 12px; cursor: pointer; }
+.picker-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-soft); }
+.picker-chapter { border-bottom: 1px solid var(--line-soft); }
+.picker-row { display: flex; align-items: center; gap: 10px; }
+.picker input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--blue); flex: none; cursor: pointer; }
+.picker-toggle { flex: 1; display: flex; align-items: center; gap: 10px; padding: 10px 0; border: 0; background: none; cursor: pointer; font-size: 14px; text-align: left; }
+.picker-toggle > span:first-child { flex: 1; }
+.picker-chevron { display: inline-flex; color: var(--muted); transition: transform .15s; }
+.picker-chevron.is-open { transform: rotate(180deg); }
+.picker-questions { list-style: none; margin: 0 0 10px; padding: 0 0 0 26px; display: flex; flex-direction: column; gap: 6px; }
+.picker-questions label { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.35; cursor: pointer; }
+.picker-questions input { margin-top: 1px; }
+.asked-note { margin: 0; }
+
+/* Client profile charts. One series, Nove blue; text stays in the text inks; values at the bar tips */
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
+.chart { display: flex; flex-direction: column; gap: 10px; }
+.chart h2 { font-size: 18px; font-weight: 500; }
+.chart-wide { grid-column: 1 / -1; }
+.chart-sub { margin: 6px 0 0; font-size: 12px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.hbars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.hbar { position: relative; display: grid; grid-template-columns: minmax(110px, 38%) 1fr; align-items: center; gap: 12px; padding: 3px 0; border-radius: 6px; outline-offset: 0; }
+.hbar-label { font-size: 13px; line-height: 1.25; }
+.hbar-track { display: flex; align-items: center; gap: 8px; min-width: 0; border-left: 1px solid var(--line); }
+.hbar-fill { height: 14px; min-width: 2px; background: var(--blue); border-radius: 0 4px 4px 0; }
+.hbar-value { font-size: 12px; font-weight: 600; color: var(--ink); }
+.hbar:hover .hbar-fill, .hbar:focus-visible .hbar-fill, .col:hover .col-fill, .col:focus-visible .col-fill { background: var(--blue-dark); }
+.cols { list-style: none; margin: 0; padding: 0; display: flex; align-items: stretch; gap: 6px; height: 210px; }
+.col { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; border-radius: 6px; }
+.col-area { flex: 1; width: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; border-bottom: 1px solid var(--line); }
+.col-fill { width: min(24px, 70%); background: var(--blue); border-radius: 4px 4px 0 0; min-height: 0; }
+.col-value { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.col-label { font-size: 12px; color: var(--muted); margin-top: 6px; white-space: nowrap; }
+.tip { position: absolute; z-index: 5; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); background: var(--ink); color: #fff; font-size: 12px; padding: 6px 10px; border-radius: 8px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s; }
+.col .tip { bottom: auto; top: 0; }
+.hbar:hover .tip, .hbar:focus-visible .tip, .col:hover .tip, .col:focus-visible .tip { opacity: 1; }
+.habits { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.habits li { background: #fff; border: 1px solid var(--line-soft); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.habit-value { font-size: 24px; font-weight: 600; }
+.habit-label { font-size: 12px; color: var(--muted); }

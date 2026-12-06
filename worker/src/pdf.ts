@@ -1,6 +1,7 @@
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from 'pdf-lib';
-import { chapters, type Answers } from '../../src/briefing/questions';
+import { type Answers } from '../../src/briefing/questions';
 import { formatAnswer, labelFor } from '../../src/briefing/answers';
+import { visibleChapters } from '../../src/briefing/visibility';
 import logoPng from '../../src/assets/logo_9arq_vert_rgb_azul_pos_final_pc-removebg-preview.png';
 
 // A4 in points
@@ -14,8 +15,12 @@ const INK = rgb(0x39 / 255, 0x35 / 255, 0x36 / 255);
 const MUTED = rgb(0.55, 0.53, 0.53);
 const RULE = rgb(0.85, 0.84, 0.84);
 
-/** Briefing answers laid out as a printable A4 PDF, chapter by chapter */
-export async function briefingPdf(answers: Answers, submittedAt: Date): Promise<Uint8Array> {
+/** Briefing answers laid out as a printable A4 PDF, chapter by chapter (only what was asked) */
+export async function briefingPdf(
+  answers: Answers,
+  submittedAt: Date,
+  hidden: readonly string[] = [],
+): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const nome = String(answers.nome ?? '').trim();
   pdf.setTitle(`Briefing ${nome}`);
@@ -69,7 +74,7 @@ export async function briefingPdf(answers: Answers, submittedAt: Date): Promise<
   y -= 18;
 
   const firstName = nome.split(/\s+/)[0] ?? '';
-  chapters.forEach((chapter, ci) => {
+  visibleChapters(hidden).forEach((chapter, ci) => {
     ensure(60);
     y -= 10;
     write(`${ci + 1}. ${chapter.title.toUpperCase()}`, bold, 12, BLUE);

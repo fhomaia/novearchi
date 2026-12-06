@@ -69,7 +69,7 @@ function Sidebar({ session }: { session: Session }) {
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const fresh = session.briefings.filter(isUnread);
-  const inProjects = location.pathname.startsWith('/briefings');
+  const inProjects = ['/briefings', '/perfil'].some((p) => location.pathname.startsWith(p));
 
   // Close the mobile menu after navigating
   useEffect(() => setMenuOpen(false), [location.pathname]);
@@ -119,10 +119,15 @@ function Sidebar({ session }: { session: Session }) {
             <Icon name="chevron" size={14} className={projectsOpen ? 'flip' : undefined} />
           </button>
           {projectsOpen && (
-            <NavLink to="/briefings" className="nav-sub">
-              Briefings
-              {fresh.length > 0 && <span className="count-badge">{fresh.length}</span>}
-            </NavLink>
+            <>
+              <NavLink to="/briefings" className="nav-sub">
+                Briefings
+                {fresh.length > 0 && <span className="count-badge">{fresh.length}</span>}
+              </NavLink>
+              <NavLink to="/perfil" className="nav-sub">
+                Perfil dos clientes
+              </NavLink>
+            </>
           )}
         </div>
 

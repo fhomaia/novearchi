@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import logo from '../assets/logo_9arq_vert_rgb_azul_pos_final_pc-removebg-preview.png';
 import {
-  chapters,
   RELATIONS,
   type AnswerValue,
   type Answers,
@@ -21,6 +20,7 @@ import {
   validate,
 } from '../briefing/answers';
 import { briefingImages } from '../briefing/images';
+import { minutesFor, visibleChapters } from '../briefing/visibility';
 import { AlreadyAnsweredError, fetchInvite, submitBriefing, type Invite } from '../briefing/submit';
 import { useTurnstile } from '../briefing/turnstile';
 import '../styles/briefing.css';
@@ -32,21 +32,30 @@ type Screen =
   | { kind: 'review' }
   | { kind: 'done' };
 
-const screens: Screen[] = [
-  { kind: 'welcome' },
-  ...chapters.flatMap((chapter, ci): Screen[] => [
-    { kind: 'chapter', ci, chapter },
-    ...chapter.questions.map((question, qi): Screen => ({ kind: 'question', ci, qi, chapter, question })),
-  ]),
-  { kind: 'review' },
-  { kind: 'done' },
-];
-const DONE = screens.length - 1;
-const REVIEW = DONE - 1;
-
-/** Where each question lives in `screens`, for jumping to it from the review */
-const questionScreens = screens.flatMap((screen, index) =>
-  screen.kind === 'question' ? [{ ...screen, index }] : []);
+/** The screens of one briefing: only the chapters and questions the office chose to ask */
+const buildFlow = (hidden: string[]) => {
+  const chapters = visibleChapters(hidden);
+  const screens: Screen[] = [
+    { kind: 'welcome' },
+    ...chapters.flatMap((chapter, ci): Screen[] => [
+      { kind: 'chapter', ci, chapter },
+      ...chapter.questions.map((question, qi): Screen => ({ kind: 'question', ci, qi, chapter, question })),
+    ]),
+    { kind: 'review' },
+    { kind: 'done' },
+  ];
+  const DONE = screens.length - 1;
+  return {
+    chapters,
+    screens,
+    DONE,
+    REVIEW: DONE - 1,
+    /** Where each question lives in `screens`, for jumping to it from the review */
+    questionScreens: screens.flatMap((screen, index) => (screen.kind === 'question' ? [{ ...screen, index }] : [])),
+    questionCount: chapters.reduce((n, chapter) => n + chapter.questions.length, 0),
+  };
+};
+type Flow = ReturnType<typeof buildFlow>;
 
 // One draft per personal link, so two clients on the same device never mix answers
 const draftKey = (invite: string) => `nove-briefing-draft:${invite}`;
@@ -61,11 +70,13 @@ const TEXT_TYPES = ['text', 'tel', 'email', 'number'];
 const CREAM = '#efe8e5';
 const AUTO_TYPES = ['tiles', 'yesno', 'bars'];
 
-const loadDraft = (invite: string, prefill: Answers): { index: number; answers: Answers } => {
+const loadDraft = (invite: string, prefill: Answers, flow: Flow): { index: number; answers: Answers } => {
   try {
     const draft = JSON.parse(localStorage.getItem(draftKey(invite)) ?? 'null');
-    if (draft && typeof draft.index === 'number' && draft.index > 0 && draft.index < DONE && draft.answers) {
-      return { index: draft.index, answers: draft.answers };
+    if (draft && typeof draft.index === 'number' && draft.index > 0 && draft.index < flow.DONE && draft.answers) {
+      // The office may have changed the questions since: keep the answers, start from the top
+      const same = draft.count === flow.screens.length;
+      return { index: same ? draft.index : 0, answers: draft.answers };
     }
   } catch {
     // A corrupt draft just starts over
@@ -99,8 +110,14 @@ const CHECK = 'M5 12l5 5 9-10';
 const DARK_SWATCHES = ['#1c1a1b', '#6b4a32', '#2e3f8f', '#7a2a6e', '#6c3fa0', '#c8312b', '#2c5fb3', '#3f8a4a'];
 const QUICK_MONTHS: [number, string][] = [[0, 'Já'], [3, '3 meses'], [6, '6 meses'], [12, '1 ano'], [24, '2 anos']];
 
-const BriefingForm: React.FC<{ invite: string; prefill: Answers }> = ({ invite, prefill }) => {
-  const [initial] = useState(() => loadDraft(invite, prefill));
+const BriefingForm: React.FC<{ invite: string; prefill: Answers; hidden: string[] }> = ({
+  invite,
+  prefill,
+  hidden,
+}) => {
+  const [flow] = useState(() => buildFlow(hidden));
+  const { chapters, screens, DONE, REVIEW } = flow;
+  const [initial] = useState(() => loadDraft(invite, prefill, flow));
   const [index, setIndex] = useState(initial.index);
   const [answers, setAnswers] = useState<Answers>(initial.answers);
   const [dir, setDir] = useState<1 | -1>(1);
@@ -126,11 +143,11 @@ const BriefingForm: React.FC<{ invite: string; prefill: Answers }> = ({ invite, 
   useEffect(() => {
     if (index === DONE) return;
     try {
-      localStorage.setItem(draftKey(invite), JSON.stringify({ index, answers }));
+      localStorage.setItem(draftKey(invite), JSON.stringify({ index, answers, count: screens.length }));
     } catch {
       // Private mode or full storage: the form still works, just without a draft
     }
-  }, [index, answers, invite]);
+  }, [index, answers, invite, DONE, screens.length]);
 
   const goTo = (delta: 1 | -1) => {
     window.clearTimeout(timer.current);
@@ -272,8 +289,9 @@ const BriefingForm: React.FC<{ invite: string; prefill: Answers }> = ({ invite, 
               {firstName && <p className="briefing-lead briefing-hello">Olá, {firstName}!</p>}
               <h1 className="briefing-display">Conta pra gente como é a casa dos seus sonhos.</h1>
               <p className="briefing-lead">
-                São {chapters.length} etapas curtinhas sobre como você vive, do que gosta e o que sonha. Leva uns 15
-                minutos, e suas respostas ficam salvas se precisar parar no meio.
+                {chapters.length === 1 ? 'É uma etapa curtinha' : `São ${chapters.length} etapas curtinhas`} sobre
+                como você vive, do que gosta e o que sonha. Leva uns {minutesFor(flow.questionCount)} minutos, e suas
+                respostas ficam salvas se precisar parar no meio.
               </p>
               <button type="button" className="briefing-cta lift" onClick={() => next()}>
                 Começar <Icon d={ARROW_RIGHT} />
@@ -323,6 +341,7 @@ const BriefingForm: React.FC<{ invite: string; prefill: Answers }> = ({ invite, 
 
           {screen.kind === 'review' && (
             <ReviewScreen
+              flow={flow}
               answers={answers}
               firstName={firstName}
               error={error}
@@ -611,6 +630,7 @@ const QuestionScreen: React.FC<QuestionScreenProps> = ({
 };
 
 const ReviewScreen: React.FC<{
+  flow: Flow;
   answers: Answers;
   firstName: string;
   error: string | null;
@@ -618,7 +638,8 @@ const ReviewScreen: React.FC<{
   onOpen: (screenIndex: number) => void;
   onBack: () => void;
   onSend: (turnstileToken: string | null) => Promise<void>;
-}> = ({ answers, firstName, error, sending, onOpen, onBack, onSend }) => {
+}> = ({ flow, answers, firstName, error, sending, onOpen, onBack, onSend }) => {
+  const { chapters, questionScreens } = flow;
   const pending = questionScreens.filter((s) => validate(s.question, answers) !== null);
   const pendingIds = new Set(pending.map((s) => s.question.id));
   const ready = pending.length === 0;
@@ -763,7 +784,7 @@ const PeopleEditor: React.FC<{
 
 type Gate =
   | { kind: 'loading' }
-  | { kind: 'ready'; invite: string; prefill: Answers }
+  | { kind: 'ready'; invite: string; prefill: Answers; hidden: string[] }
   | { kind: 'no-link' }
   | { kind: 'invalid' }
   | { kind: 'answered'; nome: string }
@@ -818,7 +839,7 @@ const Briefing: React.FC = () => {
         if (!live) return;
         if (!invite) setGate({ kind: 'invalid' });
         else if (invite.answered) setGate({ kind: 'answered', nome: invite.nome });
-        else setGate({ kind: 'ready', invite: token, prefill: prefillOf(invite) });
+        else setGate({ kind: 'ready', invite: token, prefill: prefillOf(invite), hidden: invite.hidden ?? [] });
       })
       .catch((e) => {
         console.error(e);
@@ -835,7 +856,9 @@ const Briefing: React.FC = () => {
     document.body.style.background = CREAM;
   }, [gate.kind]);
 
-  if (gate.kind === 'ready') return <BriefingForm key={gate.invite} invite={gate.invite} prefill={gate.prefill} />;
+  if (gate.kind === 'ready') {
+    return <BriefingForm key={gate.invite} invite={gate.invite} prefill={gate.prefill} hidden={gate.hidden} />;
+  }
 
   const firstName = gate.kind === 'answered' ? gate.nome.trim().split(/\s+/)[0] : '';
   return (

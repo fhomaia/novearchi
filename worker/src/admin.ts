@@ -3,6 +3,7 @@ import { type Answers } from '../../src/briefing/questions';
 import { adminEmail } from './access';
 import { briefingPdf } from './pdf';
 import { briefingFilename } from './email';
+import { ALL_QUESTIONS, parseHidden } from '../../src/briefing/visibility';
 
 const MAX_NOTES = 20_000;
 const MAX_FIELD = 200;
@@ -21,6 +22,7 @@ interface BriefingRow {
   answers: string | null;
   email_status: string;
   notes: string;
+  hidden: string;
   updated_at: string | null;
 }
 
@@ -68,6 +70,18 @@ const readJson = async (request: Request): Promise<Record<string, unknown> | nul
   }
 };
 
+/** The hidden-questions list from a request body: null when invalid or when it hides everything */
+const hiddenFrom = (value: unknown): string[] | null => {
+  const list = parseHidden(value);
+  return list && list.length < ALL_QUESTIONS.length ? list : null;
+};
+
+/** Answers the profile charts count (see admin/src/pages/Profile.tsx) */
+const PROFILE_KEYS = [
+  'orcamento', 'orcamento_extra', 'inicio', 'tom', 'materiais', 'setor', 'ambiente', 'estilo',
+  'animais', 'bar', 'almoca', 'plantas', 'armarios', 'curteVaranda',
+];
+
 const field = (value: unknown) => (typeof value === 'string' ? value.trim().slice(0, MAX_FIELD) : '');
 
 export async function handleAdmin(request: Request, env: Env, path: string): Promise<Response> {
@@ -96,6 +110,26 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     });
   }
 
+  // Client profile charts: only the answers they count, never names or contacts
+  if (path === '/profile' && request.method === 'GET') {
+    const { results } = await env.DB.prepare(
+      'SELECT token, created_at, sent_at, answered_at, answers FROM briefings',
+    ).all<Pick<BriefingRow, 'token' | 'created_at' | 'sent_at' | 'answered_at' | 'answers'>>();
+    return json({
+      rows: results.map(({ token, answers, ...row }) => {
+        const all = parseAnswers(answers);
+        const people = all?.moradores;
+        const first = Array.isArray(people) && typeof people[0] === 'object' ? (people[0] as { idade?: string }) : null;
+        return {
+          ...row,
+          invited: token !== null,
+          idade: first?.idade ?? null,
+          answers: all && Object.fromEntries(PROFILE_KEYS.filter((k) => k in all).map((k) => [k, all[k]])),
+        };
+      }),
+    });
+  }
+
   // A new client: the row waits for the answers that will come through the personal link
   if (path === '/briefings' && request.method === 'POST') {
     const body = await readJson(request);
@@ -107,14 +141,19 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     // The form doesn't ask for contact any more: the office needs at least one way to reach them
     if (!telefone && !mail) return json({ error: 'missing_contact' }, 400);
     if (mail && !EMAIL_RE.test(mail)) return json({ error: 'invalid_email' }, 400);
+    const hidden = body.hidden === undefined ? [] : hiddenFrom(body.hidden);
+    if (!hidden) return json({ error: 'invalid_hidden' }, 400);
     const id = crypto.randomUUID();
+    const token = newToken();
     await env.DB.prepare(
-      `INSERT INTO briefings (id, token, created_at, nome, email, telefone) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+      `INSERT INTO briefings (id, token, created_at, nome, email, telefone, hidden)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
     )
-      .bind(id, newToken(), new Date().toISOString(), nome, mail, telefone)
+      .bind(id, token, new Date().toISOString(), nome, mail, telefone, JSON.stringify(hidden))
       .run();
     console.log('briefing invite created', { id, by: email });
-    return json({ id }, 201);
+    // The token lets the admin send the link right away ("Criar e enviar")
+    return json({ id, token }, 201);
   }
 
   const match = path.match(/^\/briefings\/([0-9a-f-]{36})(\/pdf)?$/);
@@ -128,7 +167,7 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     const answers = withContact(row);
     if (!answers || !row.answered_at) return json({ error: 'not_answered' }, 404);
     const answeredAt = new Date(row.answered_at);
-    return new Response(await briefingPdf(answers, answeredAt), {
+    return new Response(await briefingPdf(answers, answeredAt, parseHidden(row.hidden) ?? []), {
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `inline; filename="${briefingFilename(row.nome, answeredAt)}"`,
@@ -138,7 +177,7 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
   }
 
   if (request.method === 'GET') {
-    return json({ briefing: { ...row, answers: withContact(row) } });
+    return json({ briefing: { ...row, answers: withContact(row), hidden: parseHidden(row.hidden) ?? [] } });
   }
 
   if (request.method === 'PATCH') {
@@ -146,6 +185,7 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     if (!body) return json({ error: 'invalid_json' }, 400);
     const now = new Date().toISOString();
     let { notes, sent_at, seen_at, nome, email: mail, telefone } = row;
+    let hidden = row.hidden;
 
     if (body.notes !== undefined) {
       if (typeof body.notes !== 'string') return json({ error: 'invalid_notes' }, 400);
@@ -163,14 +203,24 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
       if (mail && !EMAIL_RE.test(mail)) return json({ error: 'invalid_email' }, 400);
     }
     if (!telefone && !mail) return json({ error: 'missing_contact' }, 400);
+    // The questions can change until the client answers; after that they are what was asked
+    if (body.hidden !== undefined) {
+      if (row.answered_at) return json({ error: 'already_answered' }, 409);
+      const list = hiddenFrom(body.hidden);
+      if (!list) return json({ error: 'invalid_hidden' }, 400);
+      hidden = JSON.stringify(list);
+    }
 
     await env.DB.prepare(
       `UPDATE briefings SET notes = ?1, sent_at = ?2, seen_at = ?3, nome = ?4, email = ?5, telefone = ?6,
-       updated_at = ?7 WHERE id = ?8`,
+       hidden = ?7, updated_at = ?8 WHERE id = ?9`,
     )
-      .bind(notes, sent_at, seen_at, nome, mail, telefone, now, id)
+      .bind(notes, sent_at, seen_at, nome, mail, telefone, hidden, now, id)
       .run();
-    return json({ ok: true, notes, sent_at, seen_at, nome, email: mail, telefone, updated_at: now });
+    return json({
+      ok: true, notes, sent_at, seen_at, nome, email: mail, telefone,
+      hidden: parseHidden(hidden) ?? [], updated_at: now,
+    });
   }
 
   if (request.method === 'DELETE') {

@@ -6,6 +6,7 @@ import Login from './pages/Login';
 import Home from './pages/Home';
 import Briefings from './pages/Briefings';
 import BriefingDetail from './pages/BriefingDetail';
+import Profile from './pages/Profile';
 import './admin.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -17,6 +18,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route index element={<Home />} />
           <Route path="briefings" element={<Briefings />} />
           <Route path="briefings/:id" element={<BriefingDetail />} />
+          <Route path="perfil" element={<Profile />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

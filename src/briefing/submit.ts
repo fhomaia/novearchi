@@ -10,12 +10,14 @@ export interface Invite {
   email: string;
   telefone: string;
   answered: boolean;
+  /** Questions the office chose not to ask */
+  hidden?: string[];
 }
 
 /** The invite behind a personal link, or null when the link is wrong or was deleted */
 export async function fetchInvite(token: string): Promise<Invite | null> {
   if (!API_URL) {
-    if (import.meta.env.DEV) return { nome: '', email: '', telefone: '', answered: false };
+    if (import.meta.env.DEV) return { nome: '', email: '', telefone: '', answered: false, hidden: [] };
     throw new Error('VITE_BRIEFING_API_URL is not configured');
   }
   const response = await fetch(`${API_URL}/api/briefing/invite?c=${encodeURIComponent(token)}`);
