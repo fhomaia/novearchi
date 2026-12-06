@@ -1,6 +1,7 @@
 import { chapters, type AnswerValue, type Answers, type Person } from '../../src/briefing/questions';
 import { pendingQuestions } from '../../src/briefing/answers';
 import { briefingPdf } from './pdf';
+import { briefingEmail } from './email';
 
 // Generous for 70 questions with long texts; anything bigger is not a real briefing
 const MAX_BODY_BYTES = 200_000;
@@ -136,13 +137,13 @@ function cleanAnswers(input: unknown): Answers | null {
 async function sendEmail(env: Env, answers: Answers, pdf: Uint8Array, submittedAt: Date): Promise<void> {
   const nome = String(answers.nome).trim();
   const email = String(answers.email).trim();
-  const telefone = String(answers.telefone).trim();
   const day = submittedAt.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
   const filename = `briefing-${slug(nome)}-${day}.pdf`;
+  const { subject, text, html } = briefingEmail(answers, submittedAt, filename);
 
   if (!env.RESEND_API_KEY) {
     // Local development without a key: show what would go out
-    console.log('[dev] would email', { to: env.MAIL_TO, subject: `Novo briefing: ${nome}`, filename });
+    console.log('[dev] would email', { to: env.MAIL_TO, subject, filename });
     return;
   }
 
@@ -154,12 +155,9 @@ async function sendEmail(env: Env, answers: Answers, pdf: Uint8Array, submittedA
       to: [env.MAIL_TO],
       // Answering the email writes straight to the client
       reply_to: email,
-      subject: `Novo briefing: ${nome}`,
-      text: `${nome} enviou o briefing do projeto. As respostas estão no PDF em anexo.\n\n`
-        + `Telefone: ${telefone}\nE-mail: ${email}\n\nPara responder ao cliente, é só responder este e-mail.`,
-      html: `<p><strong>${escapeHtml(nome)}</strong> enviou o briefing do projeto. As respostas estão no PDF em anexo.</p>`
-        + `<p>Telefone: ${escapeHtml(telefone)}<br>E-mail: ${escapeHtml(email)}</p>`
-        + '<p>Para responder ao cliente, é só responder este e-mail.</p>',
+      subject,
+      text,
+      html,
       attachments: [{ filename, content: base64(pdf) }],
     }),
   });
@@ -176,10 +174,6 @@ function slug(text: string): string {
       .replace(/^-|-$/g, '')
       .slice(0, 60) || 'cliente'
   );
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 function base64(bytes: Uint8Array): string {
