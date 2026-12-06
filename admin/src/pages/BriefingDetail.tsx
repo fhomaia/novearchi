@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, pdfUrl, type Briefing, type BriefingChanges } from '../api';
 import { useSession } from '../session';
 import { Icon } from '../icons';
 import { dateLong, firstName } from '../format';
-import { emailInvite, inviteLink, inviteMessage, statusOf, whatsappInvite } from '../status';
+import { inviteLink, inviteMessage, statusOf, whatsappInvite } from '../status';
 import StatusChip from '../StatusChip';
 import { visibleChapters } from '../../../src/briefing/visibility';
 import QuestionPicker from '../QuestionPicker';
@@ -22,7 +22,12 @@ export default function BriefingDetail() {
   const [missing, setMissing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const location = useLocation();
+  const [problem, setProblem] = useState<string | null>(
+    (location.state as { emailFailed?: boolean } | null)?.emailFailed
+      ? 'O briefing foi criado, mas o e-mail não saiu. Tente "Enviar por e-mail" de novo.'
+      : null,
+  );
 
   useEffect(() => {
     let live = true;
@@ -143,7 +148,14 @@ export default function BriefingDetail() {
             </>
           ) : briefing.token ? (
             <>
-              <InvitePanel briefing={briefing} onSave={save} />
+              <InvitePanel
+              briefing={briefing}
+              onSave={save}
+              onEmailed={(sent) => {
+                setBriefing((b) => b && { ...b, ...sent });
+                patchBriefing(id, sent);
+              }}
+            />
               <QuestionsPanel key={briefing.id} hidden={briefing.hidden} onSave={(hidden) => save({ hidden })} />
             </>
           ) : null}
@@ -269,9 +281,26 @@ function QuestionsPanel({ hidden, onSave }: { hidden: string[]; onSave: (hidden:
 }
 
 /** The personal link and the ways to send it; any of them marks the briefing as sent */
-function InvitePanel({ briefing, onSave }: { briefing: Briefing; onSave: (c: BriefingChanges) => Promise<unknown> }) {
+function InvitePanel({ briefing, onSave, onEmailed }: {
+  briefing: Briefing;
+  onSave: (c: BriefingChanges) => Promise<unknown>;
+  onEmailed: (sent: Pick<Briefing, 'sent_at' | 'updated_at'>) => void;
+}) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(false);
+  const [mail, setMail] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+
+  // Goes out from the office's address, straight from the server: no email app or login needed
+  const sendEmail = async () => {
+    setMail('sending');
+    try {
+      const { sent_at, updated_at } = await api.emailInvite(briefing.id);
+      onEmailed({ sent_at, updated_at });
+      setMail('sent');
+    } catch {
+      setMail('error');
+    }
+  };
   const token = briefing.token!;
   const link = inviteLink(token);
   const message = inviteMessage(briefing.nome, token, minutesOf(briefing.hidden));
@@ -320,14 +349,10 @@ function InvitePanel({ briefing, onSave }: { briefing: Briefing; onSave: (c: Bri
           <span className="muted small">Coloque um telefone válido para enviar pelo WhatsApp.</span>
         )}
         {briefing.email && (
-          <a
-            className="btn btn-outline"
-            href={emailInvite(briefing.email, message)}
-            onClick={markSent}
-          >
+          <button type="button" className="btn btn-outline" onClick={sendEmail} disabled={mail === 'sending'}>
             <Icon name="mail" size={18} />
-            Enviar por e-mail
-          </a>
+            {mail === 'sending' ? 'Enviando…' : mail === 'sent' ? 'E-mail enviado!' : 'Enviar por e-mail'}
+          </button>
         )}
         <button type="button" className="btn btn-outline" onClick={copy}>
           <Icon name="copy" size={18} />
@@ -339,8 +364,9 @@ function InvitePanel({ briefing, onSave }: { briefing: Briefing; onSave: (c: Bri
         <p>{message}</p>
       </details>
       <p className="status-line">
-        {error && <span className="error">Não foi possível registrar o envio. Tente de novo.</span>}
-        {!error &&
+        {mail === 'error' && <span className="error">Não foi possível enviar o e-mail. Tente de novo.</span>}
+        {mail !== 'error' && error && <span className="error">Não foi possível registrar o envio. Tente de novo.</span>}
+        {!error && mail !== 'error' &&
           (briefing.sent_at ? (
             <>
               Marcado como enviado.{' '}

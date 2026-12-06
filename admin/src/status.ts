@@ -19,7 +19,7 @@ export const statusLabel = (s: Status) => STATUSES.find((x) => x.id === s)!.labe
 export const isUnread = (b: Pick<BriefingItem, 'answered_at' | 'seen_at'>) => !!b.answered_at && !b.seen_at;
 
 // The form lives on the public site; in development, on the site's own dev server
-const FORM_URL = import.meta.env.DEV ? 'http://localhost:5173/briefing' : 'https://www.9arquitetura.com.br/briefing';
+const FORM_URL = import.meta.env.DEV ? 'http://localhost:5173/briefing' : 'https://www.9arquitetura.com.br/briefing/';
 
 export const inviteLink = (token: string) => `${FORM_URL}?c=${token}`;
 
@@ -39,5 +39,3 @@ export const whatsappInvite = (telefone: string, message: string) => {
   return wa && `${wa}?text=${encodeURIComponent(message)}`;
 };
 
-export const emailInvite = (email: string, message: string) =>
-  `mailto:${email}?subject=${encodeURIComponent('Briefing do seu projeto · Nove Arquitetura')}&body=${encodeURIComponent(message)}`;

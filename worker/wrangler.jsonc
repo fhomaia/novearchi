@@ -25,6 +25,8 @@
   "vars": {
     "MAIL_FROM": "Nove Arquitetura <briefing@9arquitetura.com.br>",
     "MAIL_TO": "9arquitetura@gmail.com",
+    // The public form (with the slash: the address without it redirects); used in emailed links
+    "FORM_URL": "https://www.9arquitetura.com.br/briefing/",
     // Pages allowed to call the API (comma-separated)
     "ALLOWED_ORIGINS": "https://www.9arquitetura.com.br,https://9arquitetura.com.br,http://localhost:5173",
     "ADMIN_HOST": "admin.9arquitetura.com.br",

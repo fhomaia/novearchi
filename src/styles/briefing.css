@@ -1116,5 +1116,8 @@
 .briefing-hello {
   color: var(--b-orange-text);
   font-weight: 600;
-  margin-bottom: -8px;
+  /* About half the title, so the greeting reads as part of the heading, not as a caption */
+  font-size: clamp(26px, 3.4vw, 40px);
+  line-height: 1.1;
+  margin-bottom: -4px;
 }

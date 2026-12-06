@@ -2,8 +2,9 @@
 import { type Answers } from '../../src/briefing/questions';
 import { adminEmail } from './access';
 import { briefingPdf } from './pdf';
-import { briefingFilename } from './email';
-import { ALL_QUESTIONS, parseHidden } from '../../src/briefing/visibility';
+import { briefingFilename, inviteEmail } from './email';
+import { sendMail } from './resend';
+import { ALL_QUESTIONS, minutesFor, parseHidden, visibleQuestions } from '../../src/briefing/visibility';
 
 const MAX_NOTES = 20_000;
 const MAX_FIELD = 200;
@@ -156,9 +157,10 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     return json({ id, token }, 201);
   }
 
-  const match = path.match(/^\/briefings\/([0-9a-f-]{36})(\/pdf)?$/);
+  const match = path.match(/^\/briefings\/([0-9a-f-]{36})(\/pdf|\/email)?$/);
   if (!match) return json({ error: 'not_found' }, 404);
-  const [, id, pdf] = match;
+  const [, id, sub] = match;
+  const pdf = sub === '/pdf';
   const row = await env.DB.prepare('SELECT * FROM briefings WHERE id = ?1').bind(id).first<BriefingRow>();
   if (!row) return json({ error: 'not_found' }, 404);
 
@@ -174,6 +176,27 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
         'Cache-Control': 'no-store',
       },
     });
+  }
+
+  // Sends the personal link to the client from the office's address; replies go to the office
+  if (sub === '/email') {
+    if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+    if (!row.token || row.answered_at) return json({ error: 'not_sendable' }, 409);
+    if (!EMAIL_RE.test(row.email)) return json({ error: 'missing_email' }, 400);
+    const hidden = parseHidden(row.hidden) ?? [];
+    const link = `${env.FORM_URL}?c=${row.token}`;
+    const { subject, text, html } = inviteEmail(row.nome, link, minutesFor(visibleQuestions(hidden).length));
+    try {
+      await sendMail(env, { to: row.email, replyTo: env.MAIL_TO, subject, text, html });
+    } catch (e) {
+      console.error('invite email failed', { id, error: e instanceof Error ? e.message : String(e) });
+      return json({ error: 'email_failed' }, 502);
+    }
+    const now = new Date().toISOString();
+    const sentAt = row.sent_at ?? now;
+    await env.DB.prepare('UPDATE briefings SET sent_at = ?1, updated_at = ?2 WHERE id = ?3').bind(sentAt, now, id).run();
+    console.log('invite emailed', { id, by: email });
+    return json({ ok: true, sent_at: sentAt, updated_at: now });
   }
 
   if (request.method === 'GET') {

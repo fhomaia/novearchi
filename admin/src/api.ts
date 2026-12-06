@@ -84,6 +84,9 @@ export const api = {
     request<{ id: string; token: string }>('/briefings', { method: 'POST', body: JSON.stringify(contact) }),
   update: (id: string, changes: BriefingChanges) =>
     request<Saved>(`/briefings/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }),
+  /** Emails the personal link to the client from the office's address and marks it sent */
+  emailInvite: (id: string) =>
+    request<{ ok: true; sent_at: string; updated_at: string }>(`/briefings/${id}/email`, { method: 'POST' }),
   profile: () => request<{ rows: ProfileRow[] }>('/profile').then((r) => r.rows),
   remove: (id: string) => request<{ ok: true }>(`/briefings/${id}`, { method: 'DELETE' }),
 };

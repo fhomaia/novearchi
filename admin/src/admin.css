@@ -383,3 +383,6 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
 .habits li { background: #fff; border: 1px solid var(--line-soft); border-left: 3px solid var(--bar, var(--blue)); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
 .habit-value { font-size: 24px; font-weight: 600; }
 .habit-label { font-size: 12px; color: var(--muted); }
+.send-by { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.send-by .chip { display: inline-flex; align-items: center; gap: 6px; }
+.send-by .chip:disabled { opacity: .45; cursor: not-allowed; }

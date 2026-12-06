@@ -5,8 +5,14 @@ import { useSession } from './session';
 import { Icon } from './icons';
 import QuestionPicker from './QuestionPicker';
 import { minutesOf, questionsSummary } from './questions';
-import { emailInvite, inviteMessage, whatsappInvite } from './status';
+import { inviteMessage, whatsappInvite } from './status';
 import { whatsappLink } from '../../src/briefing/contact';
+
+type Channel = 'whatsapp' | 'email';
+const CHANNELS: { id: Channel; label: string; icon: 'phone' | 'mail'; needs: string }[] = [
+  { id: 'whatsapp', label: 'WhatsApp', icon: 'phone', needs: 'Coloque um telefone com DDD' },
+  { id: 'email', label: 'E-mail', icon: 'mail', needs: 'Coloque um e-mail' },
+];
 
 /** Registers a client and opens the new briefing, where the personal link is ready to send */
 export default function NewBriefing({ onClose }: { onClose: () => void }) {
@@ -27,8 +33,13 @@ export default function NewBriefing({ onClose }: { onClose: () => void }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  // "Criar e enviar" goes by WhatsApp when the phone works there, otherwise by email
-  const sendBy = whatsappLink(telefone) ? 'whatsapp' : email.trim() ? 'email' : null;
+  // "Criar e enviar" goes by the channel picked, as long as the contact for it was typed
+  const [channel, setChannel] = useState<Channel>('whatsapp');
+  const available: Record<Channel, boolean> = {
+    whatsapp: !!whatsappLink(telefone),
+    email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()),
+  };
+  const sendBy: Channel | null = available[channel] ? channel : CHANNELS.find((c) => available[c.id])?.id ?? null;
 
   const submit = async (e: FormEvent, send = false) => {
     e.preventDefault();
@@ -46,12 +57,17 @@ export default function NewBriefing({ onClose }: { onClose: () => void }) {
     const chat = send && sendBy === 'whatsapp' ? window.open('', '_blank') : null;
     try {
       const { id, token } = await api.create({ nome, telefone, email, hidden });
-      if (send && sendBy) {
-        const message = inviteMessage(nome, token, minutesOf(hidden));
-        const target = sendBy === 'whatsapp' ? whatsappInvite(telefone, message)! : emailInvite(email.trim(), message);
+      if (send && sendBy === 'whatsapp') {
+        const target = whatsappInvite(telefone, inviteMessage(nome, token, minutesOf(hidden)))!;
         if (chat) chat.location.href = target;
         else window.location.href = target;
         await api.update(id, { sent: true });
+      } else if (send && sendBy === 'email') {
+        // Sent by the server from the office's address; if it fails, the briefing page says so and offers to retry
+        const emailed = await api.emailInvite(id).then(() => true, () => false);
+        await refresh();
+        navigate(`/briefings/${id}`, { state: emailed ? undefined : { emailFailed: true } });
+        return;
       }
       await refresh();
       navigate(`/briefings/${id}`);
@@ -100,6 +116,24 @@ export default function NewBriefing({ onClose }: { onClose: () => void }) {
           <QuestionPicker hidden={hidden} onChange={setHidden} />
         </div>
         {error && <p className="error small">{error}</p>}
+        <div className="send-by" role="radiogroup" aria-label="Enviar o link por">
+          <span className="muted small">Enviar o link por</span>
+          {CHANNELS.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="radio"
+              aria-checked={sendBy === c.id}
+              className={`chip${sendBy === c.id ? ' is-on' : ''}`}
+              disabled={!available[c.id]}
+              title={available[c.id] ? undefined : c.needs}
+              onClick={() => setChannel(c.id)}
+            >
+              <Icon name={c.icon} size={14} />
+              {c.label}
+            </button>
+          ))}
+        </div>
         <div className="modal-actions">
           <button type="button" className="btn btn-outline btn-compact" onClick={onClose}>
             Cancelar
@@ -114,7 +148,7 @@ export default function NewBriefing({ onClose }: { onClose: () => void }) {
             title={sendBy ? undefined : 'Coloque um telefone ou e-mail para enviar'}
             onClick={(e) => submit(e, true)}
           >
-            {saving ? 'Criando…' : sendBy === 'email' ? 'Criar e enviar por e-mail' : 'Criar e enviar no WhatsApp'}
+            {saving ? 'Criando…' : 'Criar e enviar'}
           </button>
         </div>
       </form>

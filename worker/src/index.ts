@@ -4,6 +4,7 @@ import { parseHidden } from '../../src/briefing/visibility';
 import { briefingPdf } from './pdf';
 import { briefingEmail, briefingFilename } from './email';
 import { handleAdmin } from './admin';
+import { sendMail } from './resend';
 
 // Generous for 70 questions with long texts; anything bigger is not a real briefing
 const MAX_BODY_BYTES = 200_000;
@@ -190,28 +191,15 @@ async function sendEmail(env: Env, answers: Answers, pdf: Uint8Array, submittedA
   const email = String(answers.email).trim();
   const filename = briefingFilename(nome, submittedAt);
   const { subject, text, html } = briefingEmail(answers, submittedAt, filename);
-
-  if (!env.RESEND_API_KEY) {
-    // Local development without a key: show what would go out
-    console.log('[dev] would email', { to: env.MAIL_TO, subject, filename });
-    return;
-  }
-
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: env.MAIL_FROM,
-      to: [env.MAIL_TO],
-      // Answering the email writes straight to the client (when the office has their email)
-      ...(email ? { reply_to: email } : {}),
-      subject,
-      text,
-      html,
-      attachments: [{ filename, content: base64(pdf) }],
-    }),
+  await sendMail(env, {
+    to: env.MAIL_TO,
+    // Answering the email writes straight to the client (when the office has their email)
+    replyTo: email || undefined,
+    subject,
+    text,
+    html,
+    attachments: [{ filename, content: base64(pdf) }],
   });
-  if (!response.ok) throw new Error(`Resend ${response.status}: ${(await response.text()).slice(0, 500)}`);
 }
 
 function base64(bytes: Uint8Array): string {
