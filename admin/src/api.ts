@@ -105,4 +105,8 @@ export async function accessName(): Promise<string | null> {
   }
 }
 
-export const LOGOUT_URL = '/cdn-cgi/access/logout';
+/**
+ * Ends the Access session (for every Access app, the only kind of logout Access has) and comes
+ * back to our login page instead of Cloudflare's "logged out" page
+ */
+export const LOGOUT_URL = `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${window.location.origin}/login`)}`;
