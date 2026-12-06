@@ -32,7 +32,10 @@
     "ACCESS_TEAM_DOMAIN": "novearquitetura.cloudflareaccess.com",
     "ACCESS_AUD": ""
   },
-  "routes": [{ "pattern": "admin.9arquitetura.com.br", "custom_domain": true }]
+  "routes": [{ "pattern": "admin.9arquitetura.com.br", "custom_domain": true }],
+  // The public form posts to the workers.dev address (VITE_BRIEFING_API_URL); keep it on
+  // alongside the custom domain, which would otherwise turn it off
+  "workers_dev": true
   // Secrets, set with `npx wrangler secret put <NAME>` (never committed):
   //   RESEND_API_KEY    Resend API key that can send from 9arquitetura.com.br
   //   TURNSTILE_SECRET  secret key of the Turnstile widget used on /briefing
