@@ -40,6 +40,9 @@ const questionScreens = screens.flatMap((screen, index) =>
 
 const DRAFT_KEY = 'nove-briefing-draft';
 const AUTO_ADVANCE_MS = 420;
+// A swipe: mostly sideways, long enough and quick enough not to be a scroll or a slow drag
+const SWIPE_MIN_PX = 60;
+const SWIPE_MAX_MS = 800;
 const MAX_MONTHS = 60;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TEXT_TYPES = ['text', 'tel', 'email', 'number'];
@@ -223,6 +226,7 @@ const Briefing: React.FC = () => {
   // Set when a question was opened from the review: OK then goes straight back to it
   const [fromReview, setFromReview] = useState(false);
   const timer = useRef<number>();
+  const touch = useRef<{ x: number; y: number; t: number } | null>(null);
   const sky = useRef<HTMLDivElement>(null);
 
   const screen = screens[index];
@@ -331,6 +335,28 @@ const Briefing: React.FC = () => {
     setError(null);
   };
 
+  // Phones: finger to the left goes forward (like turning a page), to the right goes back.
+  // Forward runs the same checks as OK, so a required question still asks for its answer.
+  const onTouchStart = (e: React.TouchEvent) => {
+    const target = e.target as HTMLElement;
+    touch.current = e.touches.length === 1 && !target.closest('input, textarea')
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() }
+      : null;
+  };
+
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const start = touch.current;
+    touch.current = null;
+    if (!start || screen.kind === 'done' || sending) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - start.t > SWIPE_MAX_MS) {
+      return;
+    }
+    if (dx < 0 && screen.kind !== 'review') next();
+    else if (dx > 0 && screen.kind !== 'welcome') goTo(-1);
+  };
+
   const restart = () => {
     setAnswers({});
     setFromReview(false);
@@ -360,6 +386,8 @@ const Briefing: React.FC = () => {
     <div
       className={`briefing${onColor ? ' briefing--on-color' : ''}`}
       style={onColor ? { background: screen.chapter.bg, color: screen.chapter.fg } : undefined}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
     >
       {screen.kind === 'welcome' && (
         <div ref={sky} className="briefing-sky" aria-hidden="true">
