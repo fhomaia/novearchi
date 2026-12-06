@@ -77,6 +77,12 @@ export const SELF = 'Você';
 /** Quick-add buttons on the residents screen */
 export const RELATIONS = ['Cônjuge', 'Filho(a)', 'Outra pessoa'];
 
+/**
+ * Name, phone and email are not questions: the office types them when it creates the personal
+ * link, and the worker adds them to the answers under these keys.
+ */
+export const CONTACT_KEYS = ['nome', 'telefone', 'email'] as const;
+
 export type AnswerValue = string | string[] | number | Person[];
 export type Answers = Record<string, AnswerValue>;
 
@@ -119,9 +125,6 @@ export const chapters: Chapter[] = [
     bg: BLUE,
     fg: WHITE,
     questions: [
-      { id: 'nome', label: 'Para começar, qual o seu nome completo?', type: 'text', placeholder: 'Seu nome' },
-      { id: 'telefone', label: 'Prazer, {nome}! Qual o melhor telefone ou WhatsApp?', type: 'tel', placeholder: '(00) 00000-0000' },
-      { id: 'email', label: 'E o seu e-mail?', type: 'email', placeholder: 'voce@email.com' },
       {
         id: 'moradores',
         label: 'Quem vai viver nesse espaço, {nome}?',

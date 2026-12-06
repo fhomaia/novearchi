@@ -1,6 +1,7 @@
 // Answer rules shared by the /briefing page and the worker: what counts as answered, what is
 // still missing, and how each answer reads in the review and in the PDF.
-import { chapters, SELF, type AnswerValue, type Answers, type Person, type Question } from './questions';
+import { SELF, type AnswerValue, type Answers, type Person, type Question } from './questions';
+import { visibleQuestions } from './visibility';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -68,6 +69,6 @@ export const formatAnswer = (q: Question, answers: Answers): string => {
   return extra ? `${text}: ${extra}` : text;
 };
 
-/** Every question whose answer is missing or invalid, in form order */
-export const pendingQuestions = (answers: Answers): Question[] =>
-  chapters.flatMap((chapter) => chapter.questions).filter((q) => validate(q, answers) !== null);
+/** Every question this briefing asks whose answer is missing or invalid, in form order */
+export const pendingQuestions = (answers: Answers, hidden: readonly string[] = []): Question[] =>
+  visibleQuestions(hidden).filter((q) => validate(q, answers) !== null);

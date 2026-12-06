@@ -1,5 +1,6 @@
 import { chapters, type Answers, type Question } from '../../src/briefing/questions';
 import { formatAnswer } from '../../src/briefing/answers';
+import { whatsappLink } from '../../src/briefing/contact';
 
 // Served by the site (public/email/logo.png): email clients only show images from a URL
 const LOGO_URL = 'https://www.9arquitetura.com.br/email/logo.png';
@@ -29,11 +30,10 @@ const startLabel = (answers: Answers): string => {
   return v === 0 ? 'Imediato' : `Daqui a ${answer(answers, 'inicio')}`;
 };
 
-/** wa.me link for a Brazilian phone typed in any format, or null when it doesn't look like one */
-export function whatsappLink(phone: string): string | null {
-  let digits = phone.replace(/\D/g, '').replace(/^0+/, '');
-  if (digits.length === 10 || digits.length === 11) digits = `55${digits}`;
-  return digits.length >= 12 && digits.length <= 13 ? `https://wa.me/${digits}` : null;
+/** Name of the briefing PDF, e.g. briefing-maria-silva-2026-12-06.pdf (date in Brasília) */
+export function briefingFilename(nome: string, submittedAt: Date): string {
+  const day = submittedAt.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  return `briefing-${slug(nome)}-${day}.pdf`;
 }
 
 export interface EmailParts {
@@ -85,7 +85,7 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
     + `">${label}</a>`;
   const buttons = [
     whatsapp && button(whatsapp, 'Chamar no WhatsApp', true),
-    button(`mailto:${email}`, 'Responder por e-mail', !whatsapp),
+    email && button(`mailto:${email}`, 'Responder por e-mail', !whatsapp),
   ].filter(Boolean) as string[];
 
   const contactCell = ([label, value]: [string, string]) =>
@@ -147,7 +147,7 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
   </td></tr>
 </table>
 <p style="margin:20px 0 0;font-family:${FONT};font-size:12px;line-height:1.6;color:${MUTED};text-align:center">
-  Enviado automaticamente pelo formulário de briefing em 9arquitetura.com.br<br>Responder este e-mail escreve direto para o cliente.
+  Enviado automaticamente pelo formulário de briefing em 9arquitetura.com.br${email ? '<br>Responder este e-mail escreve direto para o cliente.' : ''}
 </p>
 </td></tr>
 </table>
@@ -165,7 +165,7 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
     ...(desejos ? ['', 'O que mais deseja:', desejos] : []),
     '',
     `Todas as ${answered} respostas estão no PDF em anexo (${filename}).`,
-    'Responder este e-mail escreve direto para o cliente.',
+    ...(email ? ['Responder este e-mail escreve direto para o cliente.'] : []),
   ].join('\n');
 
   return { subject: `Novo briefing: ${nome}`, text, html };
@@ -173,4 +173,60 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function slug(text: string): string {
+  return (
+    text
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 60) || 'cliente'
+  );
+}
+
+/** The personal link as the client receives it by email, from the office's address */
+export function inviteEmail(nome: string, link: string, minutes: number): EmailParts {
+  const first = nome.trim().split(/\s+/)[0] ?? '';
+  const hello = first ? `Olá, ${first}!` : 'Olá!';
+  const subject = 'Briefing do seu projeto · Nove Arquitetura';
+  const intro =
+    'Para começarmos o seu projeto, preparamos um briefing rapidinho sobre como você vive e o que sonha para o ' +
+    `espaço. Leva uns ${minutes} minutos, e as respostas ficam salvas se precisar parar no meio.`;
+  const text = `${hello}\n\n${intro}\n\n${link}\n\nQualquer dúvida, é só responder este e-mail.\n\nNove Arquitetura`;
+  const esc = escapeHtml;
+
+  const html = `<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:${CREAM}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${CREAM}">
+<tr><td align="center" style="padding:32px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:6px;font-family:${FONT};color:${INK}">
+  <tr><td align="center" style="padding:28px 32px 20px;border-bottom:1px solid ${RULE}">
+    <img src="${LOGO_URL}" alt="Nove Arquitetura" height="72" style="display:block;height:72px;width:auto;border:0">
+  </td></tr>
+  <tr><td style="padding:32px 32px 8px">
+    <p style="margin:0 0 8px;font-size:12px;letter-spacing:2px;font-weight:bold;color:${ORANGE}">BRIEFING DE PROJETO</p>
+    <h1 style="margin:0 0 16px;font-size:28px;line-height:1.15;color:${BLUE}">${esc(hello)}</h1>
+    <p style="margin:0;font-size:16px;line-height:1.6">${esc(intro)}</p>
+  </td></tr>
+  <tr><td style="padding:24px 32px 8px">
+    <a href="${esc(link)}" style="display:inline-block;padding:15px 28px;border-radius:4px;background:${ORANGE};color:#ffffff;font-size:16px;font-weight:bold;text-decoration:none">Responder o briefing</a>
+  </td></tr>
+  <tr><td style="padding:16px 32px 32px">
+    <p style="margin:0 0 6px;font-size:13px;color:${MUTED}">Se o botão não abrir, copie este endereço no navegador:</p>
+    <p style="margin:0;font-size:13px;word-break:break-all"><a href="${esc(link)}" style="color:${BLUE}">${esc(link)}</a></p>
+  </td></tr>
+</table>
+<p style="margin:20px 0 0;font-family:${FONT};font-size:12px;line-height:1.6;color:${MUTED};text-align:center">
+  Qualquer dúvida, é só responder este e-mail.<br>Nove Arquitetura
+</p>
+</td></tr>
+</table>
+</body>
+</html>`;
+  return { subject, text, html };
 }

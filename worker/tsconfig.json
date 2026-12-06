@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "types": ["./worker-configuration.d.ts"]
   },
-  "include": ["src", "../src/briefing/questions.ts", "../src/briefing/answers.ts"]
+  "include": ["src", "../src/briefing/questions.ts", "../src/briefing/answers.ts", "../src/briefing/contact.ts"]
 }

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import logo from '../assets/logo_9arq_vert_rgb_azul_pos_final_pc-removebg-preview.png';
 import {
-  chapters,
   RELATIONS,
   type AnswerValue,
   type Answers,
@@ -20,7 +20,8 @@ import {
   validate,
 } from '../briefing/answers';
 import { briefingImages } from '../briefing/images';
-import { submitBriefing } from '../briefing/submit';
+import { minutesFor, visibleChapters } from '../briefing/visibility';
+import { AlreadyAnsweredError, fetchInvite, submitBriefing, type Invite } from '../briefing/submit';
 import { useTurnstile } from '../briefing/turnstile';
 import '../styles/briefing.css';
 
@@ -31,23 +32,34 @@ type Screen =
   | { kind: 'review' }
   | { kind: 'done' };
 
-const screens: Screen[] = [
-  { kind: 'welcome' },
-  ...chapters.flatMap((chapter, ci): Screen[] => [
-    { kind: 'chapter', ci, chapter },
-    ...chapter.questions.map((question, qi): Screen => ({ kind: 'question', ci, qi, chapter, question })),
-  ]),
-  { kind: 'review' },
-  { kind: 'done' },
-];
-const DONE = screens.length - 1;
-const REVIEW = DONE - 1;
+/** The screens of one briefing: only the chapters and questions the office chose to ask */
+const buildFlow = (hidden: string[]) => {
+  const chapters = visibleChapters(hidden);
+  const screens: Screen[] = [
+    { kind: 'welcome' },
+    ...chapters.flatMap((chapter, ci): Screen[] => [
+      { kind: 'chapter', ci, chapter },
+      ...chapter.questions.map((question, qi): Screen => ({ kind: 'question', ci, qi, chapter, question })),
+    ]),
+    { kind: 'review' },
+    { kind: 'done' },
+  ];
+  const DONE = screens.length - 1;
+  return {
+    chapters,
+    screens,
+    DONE,
+    REVIEW: DONE - 1,
+    /** Where each question lives in `screens`, for jumping to it from the review */
+    questionScreens: screens.flatMap((screen, index) => (screen.kind === 'question' ? [{ ...screen, index }] : [])),
+    questionCount: chapters.reduce((n, chapter) => n + chapter.questions.length, 0),
+  };
+};
+type Flow = ReturnType<typeof buildFlow>;
 
-/** Where each question lives in `screens`, for jumping to it from the review */
-const questionScreens = screens.flatMap((screen, index) =>
-  screen.kind === 'question' ? [{ ...screen, index }] : []);
-
-const DRAFT_KEY = 'nove-briefing-draft';
+// One draft per personal link, so two clients on the same device never mix answers
+const draftKey = (invite: string) => `nove-briefing-draft:${invite}`;
+const OFFICE_WHATSAPP = `https://wa.me/5531990790999?text=${encodeURIComponent('Olá! Gostaria de falar sobre o briefing.')}`;
 const AUTO_ADVANCE_MS = 420;
 // A swipe: mostly sideways, long enough and quick enough not to be a scroll or a slow drag
 const SWIPE_MIN_PX = 60;
@@ -58,16 +70,18 @@ const TEXT_TYPES = ['text', 'tel', 'email', 'number'];
 const CREAM = '#efe8e5';
 const AUTO_TYPES = ['tiles', 'yesno', 'bars'];
 
-const loadDraft = (): { index: number; answers: Answers } => {
+const loadDraft = (invite: string, prefill: Answers, flow: Flow): { index: number; answers: Answers } => {
   try {
-    const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null');
-    if (draft && typeof draft.index === 'number' && draft.index > 0 && draft.index < DONE && draft.answers) {
-      return { index: draft.index, answers: draft.answers };
+    const draft = JSON.parse(localStorage.getItem(draftKey(invite)) ?? 'null');
+    if (draft && typeof draft.index === 'number' && draft.index > 0 && draft.index < flow.DONE && draft.answers) {
+      // The office may have changed the questions since: keep the answers, start from the top
+      const same = draft.count === flow.screens.length;
+      return { index: same ? draft.index : 0, answers: draft.answers };
     }
   } catch {
     // A corrupt draft just starts over
   }
-  return { index: 0, answers: {} };
+  return { index: 0, answers: prefill };
 };
 
 /** Text-heavy wide tiles (furniture, prices) keep one column on phones; picture tiles never do */
@@ -96,8 +110,14 @@ const CHECK = 'M5 12l5 5 9-10';
 const DARK_SWATCHES = ['#1c1a1b', '#6b4a32', '#2e3f8f', '#7a2a6e', '#6c3fa0', '#c8312b', '#2c5fb3', '#3f8a4a'];
 const QUICK_MONTHS: [number, string][] = [[0, 'Já'], [3, '3 meses'], [6, '6 meses'], [12, '1 ano'], [24, '2 anos']];
 
-const Briefing: React.FC = () => {
-  const [initial] = useState(loadDraft);
+const BriefingForm: React.FC<{ invite: string; prefill: Answers; hidden: string[] }> = ({
+  invite,
+  prefill,
+  hidden,
+}) => {
+  const [flow] = useState(() => buildFlow(hidden));
+  const { chapters, screens, DONE, REVIEW } = flow;
+  const [initial] = useState(() => loadDraft(invite, prefill, flow));
   const [index, setIndex] = useState(initial.index);
   const [answers, setAnswers] = useState<Answers>(initial.answers);
   const [dir, setDir] = useState<1 | -1>(1);
@@ -109,27 +129,8 @@ const Briefing: React.FC = () => {
 
   const screen = screens[index];
 
-  useEffect(() => {
-    const previous = document.title;
-    document.title = 'Briefing | Nove Arquitetura';
-    // The site's global CSS hides body overflow (breaks the sticky Back/OK bar) and makes body a
-    // centring flex box 100vh tall. On phones 100vh is taller than the visible area, so the form
-    // was centred in it: the site background showed above and below, and the buttons sat off-screen.
-    const { body } = document;
-    const previousBody = body.getAttribute('style');
-    // place-items is reset too: browsers now honour it in block layout, which shrank the form
-    // to its content width and centred it on desktop.
-    Object.assign(body.style, {
-      overflow: 'visible', display: 'block', placeItems: 'normal', minHeight: '0', minWidth: '0',
-    });
-    return () => {
-      document.title = previous;
-      if (previousBody === null) body.removeAttribute('style');
-      else body.setAttribute('style', previousBody);
-      document.documentElement.style.removeProperty('background');
-      window.clearTimeout(timer.current);
-    };
-  }, []);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
 
   // Paint the page behind the form in the current colour, so the rubber-band scroll on phones
   // shows the same colour instead of the site's light background.
@@ -142,11 +143,11 @@ const Briefing: React.FC = () => {
   useEffect(() => {
     if (index === DONE) return;
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ index, answers }));
+      localStorage.setItem(draftKey(invite), JSON.stringify({ index, answers, count: screens.length }));
     } catch {
       // Private mode or full storage: the form still works, just without a draft
     }
-  }, [index, answers]);
+  }, [index, answers, invite, DONE, screens.length]);
 
   const goTo = (delta: 1 | -1) => {
     window.clearTimeout(timer.current);
@@ -173,11 +174,18 @@ const Briefing: React.FC = () => {
       await submitBriefing({
         ...answers,
         moradores: [{ ...people[0], nome: String(answers.nome ?? '') }, ...people.slice(1)],
-      }, turnstileToken);
-      localStorage.removeItem(DRAFT_KEY);
+      }, turnstileToken, invite);
+      localStorage.removeItem(draftKey(invite));
       setDir(1);
       setIndex(DONE);
     } catch (e) {
+      if (e instanceof AlreadyAnsweredError) {
+        // Sent before (another tab or device): nothing left to do here
+        localStorage.removeItem(draftKey(invite));
+        setDir(1);
+        setIndex(DONE);
+        return;
+      }
       console.error(e);
       setError('Não conseguimos enviar agora. Confira sua conexão e tente de novo; suas respostas estão salvas.');
     } finally {
@@ -226,12 +234,6 @@ const Briefing: React.FC = () => {
     }
     if (dx < 0 && screen.kind !== 'review') next();
     else if (dx > 0 && screen.kind !== 'welcome') goTo(-1);
-  };
-
-  const restart = () => {
-    setAnswers({});
-    setDir(1);
-    setIndex(0);
   };
 
   const onColor = screen.kind === 'chapter';
@@ -284,10 +286,12 @@ const Briefing: React.FC = () => {
         <div key={index} className={`briefing-screen ${dir < 0 ? 'briefing-screen--back' : ''}`}>
           {screen.kind === 'welcome' && (
             <div className="briefing-stack">
+              {firstName && <p className="briefing-lead briefing-hello">Olá, {firstName}!</p>}
               <h1 className="briefing-display">Conta pra gente como é a casa dos seus sonhos.</h1>
               <p className="briefing-lead">
-                São {chapters.length} etapas curtinhas sobre como você vive, do que gosta e o que sonha. Leva uns 15
-                minutos, e suas respostas ficam salvas se precisar parar no meio.
+                {chapters.length === 1 ? 'É uma etapa curtinha' : `São ${chapters.length} etapas curtinhas`} sobre
+                como você vive, do que gosta e o que sonha. Leva uns {minutesFor(flow.questionCount)} minutos, e suas
+                respostas ficam salvas se precisar parar no meio.
               </p>
               <button type="button" className="briefing-cta lift" onClick={() => next()}>
                 Começar <Icon d={ARROW_RIGHT} />
@@ -337,6 +341,7 @@ const Briefing: React.FC = () => {
 
           {screen.kind === 'review' && (
             <ReviewScreen
+              flow={flow}
               answers={answers}
               firstName={firstName}
               error={error}
@@ -357,9 +362,6 @@ const Briefing: React.FC = () => {
                 Recebemos o seu briefing. Agora é com a gente: vamos ler tudo com carinho e entrar em contato do jeito
                 e no horário que você escolheu.
               </p>
-              <button type="button" className="briefing-link" onClick={restart}>
-                Preencher outro briefing
-              </button>
             </div>
           )}
         </div>
@@ -628,6 +630,7 @@ const QuestionScreen: React.FC<QuestionScreenProps> = ({
 };
 
 const ReviewScreen: React.FC<{
+  flow: Flow;
   answers: Answers;
   firstName: string;
   error: string | null;
@@ -635,7 +638,8 @@ const ReviewScreen: React.FC<{
   onOpen: (screenIndex: number) => void;
   onBack: () => void;
   onSend: (turnstileToken: string | null) => Promise<void>;
-}> = ({ answers, firstName, error, sending, onOpen, onBack, onSend }) => {
+}> = ({ flow, answers, firstName, error, sending, onOpen, onBack, onSend }) => {
+  const { chapters, questionScreens } = flow;
   const pending = questionScreens.filter((s) => validate(s.question, answers) !== null);
   const pendingIds = new Set(pending.map((s) => s.question.id));
   const ready = pending.length === 0;
@@ -773,6 +777,140 @@ const PeopleEditor: React.FC<{
           </button>
         ))}
       </div>
+    </div>
+  );
+};
+
+
+type Gate =
+  | { kind: 'loading' }
+  | { kind: 'ready'; invite: string; prefill: Answers; hidden: string[] }
+  | { kind: 'no-link' }
+  | { kind: 'invalid' }
+  | { kind: 'answered'; nome: string }
+  | { kind: 'error' };
+
+/** The contact the office registered: it names the client in the form and in the first resident */
+const prefillOf = (invite: Invite): Answers =>
+  Object.fromEntries(
+    (['nome', 'telefone', 'email'] as const).filter((k) => invite[k].trim()).map((k) => [k, invite[k].trim()]),
+  );
+
+/**
+ * /briefing?c=<token>. The form only opens through the personal link the office sends from the
+ * admin area; without one (or with a deleted one) it explains how to get one.
+ */
+const Briefing: React.FC = () => {
+  const [params] = useSearchParams();
+  const token = params.get('c');
+  const [gate, setGate] = useState<Gate>(token ? { kind: 'loading' } : { kind: 'no-link' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const previous = document.title;
+    document.title = 'Briefing | Nove Arquitetura';
+    // The site's global CSS hides body overflow (breaks the sticky Back/OK bar) and makes body a
+    // centring flex box 100vh tall. On phones 100vh is taller than the visible area, so the form
+    // was centred in it: the site background showed above and below, and the buttons sat off-screen.
+    const { body } = document;
+    const previousBody = body.getAttribute('style');
+    // place-items is reset too: browsers now honour it in block layout, which shrank the form
+    // to its content width and centred it on desktop.
+    Object.assign(body.style, {
+      overflow: 'visible', display: 'block', placeItems: 'normal', minHeight: '0', minWidth: '0',
+    });
+    return () => {
+      document.title = previous;
+      if (previousBody === null) body.removeAttribute('style');
+      else body.setAttribute('style', previousBody);
+      document.documentElement.style.removeProperty('background');
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!token) {
+      setGate({ kind: 'no-link' });
+      return;
+    }
+    let live = true;
+    setGate({ kind: 'loading' });
+    fetchInvite(token)
+      .then((invite) => {
+        if (!live) return;
+        if (!invite) setGate({ kind: 'invalid' });
+        else if (invite.answered) setGate({ kind: 'answered', nome: invite.nome });
+        else setGate({ kind: 'ready', invite: token, prefill: prefillOf(invite), hidden: invite.hidden ?? [] });
+      })
+      .catch((e) => {
+        console.error(e);
+        if (live) setGate({ kind: 'error' });
+      });
+    return () => {
+      live = false;
+    };
+  }, [token, attempt]);
+
+  useEffect(() => {
+    if (gate.kind === 'ready') return;
+    document.documentElement.style.background = CREAM;
+    document.body.style.background = CREAM;
+  }, [gate.kind]);
+
+  if (gate.kind === 'ready') {
+    return <BriefingForm key={gate.invite} invite={gate.invite} prefill={gate.prefill} hidden={gate.hidden} />;
+  }
+
+  const firstName = gate.kind === 'answered' ? gate.nome.trim().split(/\s+/)[0] : '';
+  return (
+    <div className="briefing">
+      <header className="briefing-header">
+        <img src={logo} alt="Nove Arquitetura" className="briefing-logo" />
+      </header>
+      <main className="briefing-main">
+        <div className="briefing-screen">
+          <div className="briefing-stack">
+            {gate.kind === 'loading' && <p className="briefing-lead" aria-busy="true">Abrindo o seu briefing…</p>}
+            {(gate.kind === 'no-link' || gate.kind === 'invalid') && (
+              <>
+                <h1 className="briefing-display">
+                  {gate.kind === 'no-link' ? 'O briefing é enviado pela nossa equipe.' : 'Este link não está mais ativo.'}
+                </h1>
+                <p className="briefing-lead">
+                  Cada cliente recebe um link só seu, por WhatsApp ou e-mail. Se você já conversou com a gente, procure
+                  essa mensagem; se ainda não, chama a gente que enviamos o seu.
+                </p>
+                <a className="briefing-cta lift" href={OFFICE_WHATSAPP} target="_blank" rel="noreferrer">
+                  Falar no WhatsApp <Icon d={ARROW_RIGHT} />
+                </a>
+              </>
+            )}
+            {gate.kind === 'answered' && (
+              <>
+                <span className="briefing-done-mark">
+                  <Icon d={CHECK} size={44} width={2.6} />
+                </span>
+                <h1 className="briefing-heading">{firstName ? `Tudo certo, ${firstName}!` : 'Tudo certo!'}</h1>
+                <p className="briefing-lead">
+                  Este briefing já foi respondido e está com a gente. Se quiser mudar alguma resposta, é só chamar no
+                  WhatsApp.
+                </p>
+                <a className="briefing-link" href={OFFICE_WHATSAPP} target="_blank" rel="noreferrer">
+                  Falar no WhatsApp
+                </a>
+              </>
+            )}
+            {gate.kind === 'error' && (
+              <>
+                <h1 className="briefing-heading">Não conseguimos abrir o briefing agora.</h1>
+                <p className="briefing-lead">Confira sua conexão e tente de novo em instantes.</p>
+                <button type="button" className="briefing-cta lift" onClick={() => setAttempt((n) => n + 1)}>
+                  Tentar de novo <Icon d={ARROW_RIGHT} />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </main>
     </div>
   );
 };

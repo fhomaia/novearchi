@@ -2,3 +2,9 @@
 # secret (always passes). Leave RESEND_API_KEY empty to skip the email and only log it.
 TURNSTILE_SECRET=1x0000000000000000000000000000000AA
 RESEND_API_KEY=
+# Admin area: who you are when the API runs on localhost (no Cloudflare Access locally)
+DEV_ADMIN_EMAIL=dev@example.com
+DEV_ADMIN_NAME=Dev
+ADMIN_EMAILS=dev@example.com
+# Personal links sent by email point to the local site
+FORM_URL=http://localhost:5173/briefing
