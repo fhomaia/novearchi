@@ -223,8 +223,6 @@ const Briefing: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
   const [sending, setSending] = useState(false);
-  // Set when a question was opened from the review: OK then goes straight back to it
-  const [fromReview, setFromReview] = useState(false);
   const timer = useRef<number>();
   const touch = useRef<{ x: number; y: number; t: number } | null>(null);
   const sky = useRef<HTMLDivElement>(null);
@@ -284,16 +282,8 @@ const Briefing: React.FC = () => {
     setDir(1);
     setError(null);
     setIndex(target);
-    if (target === REVIEW) setFromReview(false);
     window.scrollTo(0, 0);
   };
-
-  const openFromReview = (target: number) => {
-    jump(target);
-    setFromReview(true);
-  };
-
-  const advance = () => (fromReview ? jump(REVIEW) : goTo(1));
 
   const send = async () => {
     setSending(true);
@@ -316,6 +306,10 @@ const Briefing: React.FC = () => {
     }
   };
 
+  /**
+   * OK, auto-advance and the forward swipe: check the answer, then go to the next screen.
+   * The review only opens from the Resumo button, or after the last question.
+   */
   const next = () => {
     if (screen.kind === 'question') {
       const problem = validate(screen.question, answers);
@@ -324,8 +318,6 @@ const Briefing: React.FC = () => {
         setShakeKey((k) => k + 1);
         return;
       }
-      advance();
-      return;
     }
     goTo(1);
   };
@@ -359,7 +351,6 @@ const Briefing: React.FC = () => {
 
   const restart = () => {
     setAnswers({});
-    setFromReview(false);
     setDir(1);
     setIndex(0);
   };
@@ -433,7 +424,7 @@ const Briefing: React.FC = () => {
                 São {chapters.length} etapas curtinhas sobre como você vive, do que gosta e o que sonha. Leva uns 15
                 minutos, e suas respostas ficam salvas se precisar parar no meio.
               </p>
-              <button type="button" className="briefing-cta lift" onClick={next}>
+              <button type="button" className="briefing-cta lift" onClick={() => next()}>
                 Começar <Icon d={ARROW_RIGHT} />
               </button>
             </div>
@@ -452,7 +443,7 @@ const Briefing: React.FC = () => {
                   type="button"
                   className="briefing-cta lift"
                   style={{ background: screen.chapter.fg, color: screen.chapter.bg }}
-                  onClick={next}
+                  onClick={() => next()}
                 >
                   Vamos lá <Icon d={ARROW_RIGHT} />
                 </button>
@@ -472,9 +463,9 @@ const Briefing: React.FC = () => {
               onAnswer={setAnswer}
               onAutoAdvance={() => {
                 window.clearTimeout(timer.current);
-                timer.current = window.setTimeout(advance, AUTO_ADVANCE_MS);
+                timer.current = window.setTimeout(() => goTo(1), AUTO_ADVANCE_MS);
               }}
-              onNext={next}
+              onNext={() => next()}
               onBack={() => goTo(-1)}
             />
           )}
@@ -485,7 +476,7 @@ const Briefing: React.FC = () => {
               firstName={firstName}
               error={error}
               sending={sending}
-              onOpen={openFromReview}
+              onOpen={jump}
               onBack={() => goTo(-1)}
               onSend={() => void send()}
             />
