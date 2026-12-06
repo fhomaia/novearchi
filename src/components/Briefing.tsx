@@ -148,72 +148,9 @@ const ARROW_RIGHT = 'M5 12h14M13 6l6 6-6 6';
 const ARROW_LEFT = 'M19 12H5M11 6l-6 6 6 6';
 const LIST = 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01';
 const CHECK = 'M5 12l5 5 9-10';
-// A drawn, puffy cloud, used for the sky behind the welcome screen
-const CLOUD = 'M62 196 C26 196 6 168 18 140 C-2 118 10 78 46 74 C44 38 86 18 116 34 C132 8 176 2 196 28 '
-  + 'C216 2 266 2 282 32 C312 16 358 32 356 70 C392 76 402 116 382 138 C402 164 380 200 344 198 '
-  + 'C330 226 288 228 272 206 C252 232 204 232 188 208 C168 232 118 230 104 204 C92 214 72 210 62 196 Z';
-
-/**
- * Small clouds drifting behind the welcome screen: position and width in % of the page, drift
- * delay in s. There are more than needed: the ones that would land behind text get hidden.
- */
-const SKY: { top: number; left: number; width: number; delay: number; opacity: number }[] = [
-  { top: 14, left: 4, width: 9, delay: 0, opacity: 0.9 },
-  { top: 58, left: 2, width: 13, delay: -6, opacity: 0.75 },
-  { top: 82, left: 22, width: 8, delay: -11, opacity: 0.85 },
-  { top: 10, left: 70, width: 11, delay: -3, opacity: 0.8 },
-  { top: 40, left: 84, width: 9, delay: -9, opacity: 0.9 },
-  { top: 72, left: 76, width: 14, delay: -14, opacity: 0.7 },
-  { top: 30, left: 50, width: 6, delay: -17, opacity: 0.65 },
-  { top: 88, left: 55, width: 7, delay: -4, opacity: 0.8 },
-  { top: 18, left: 40, width: 7, delay: -8, opacity: 0.7 },
-  { top: 92, left: 4, width: 10, delay: -13, opacity: 0.8 },
-  { top: 78, left: 44, width: 9, delay: -2, opacity: 0.75 },
-  { top: 22, left: 88, width: 8, delay: -15, opacity: 0.85 },
-  { top: 11, left: 28, width: 8, delay: -10, opacity: 0.8 },
-  { top: 94, left: 74, width: 9, delay: -7, opacity: 0.8 },
-];
-/** Room around text kept free of clouds; covers their side-to-side drift */
-const SKY_CLEARANCE = 28;
 
 const DARK_SWATCHES = ['#1c1a1b', '#6b4a32', '#2e3f8f', '#7a2a6e', '#6c3fa0', '#c8312b', '#2c5fb3', '#3f8a4a'];
 const QUICK_MONTHS: [number, string][] = [[0, 'Já'], [3, '3 meses'], [6, '6 meses'], [12, '1 ano'], [24, '2 anos']];
-
-/** Hides the clouds that would sit behind any text of the welcome screen, on every screen size */
-const useClearSky = (active: boolean, sky: React.RefObject<HTMLDivElement>) => {
-  useEffect(() => {
-    if (!active) return;
-    const check = () => {
-      const root = sky.current?.parentElement;
-      if (!root) return;
-      // Measure the text itself: a heading box spans the full width even where its lines are short
-      const range = document.createRange();
-      const blocks = [...root.querySelectorAll('.briefing-logo, .briefing-chapter-label, .briefing-stack > *')].map(
-        (el) => {
-          if (el.tagName === 'IMG' || el.tagName === 'BUTTON') return el.getBoundingClientRect();
-          range.selectNodeContents(el);
-          return range.getBoundingClientRect();
-        });
-      sky.current!.querySelectorAll<SVGElement>('.briefing-sky-cloud').forEach((cloud) => {
-        const c = cloud.getBoundingClientRect();
-        const hit = blocks.some((b) =>
-          c.left < b.right + SKY_CLEARANCE && c.right > b.left - SKY_CLEARANCE
-          && c.top < b.bottom + SKY_CLEARANCE && c.bottom > b.top - SKY_CLEARANCE);
-        cloud.style.visibility = hit ? 'hidden' : '';
-      });
-    };
-    check();
-    // Again once the entrance animation and the fonts have settled
-    const late = window.setTimeout(check, 700);
-    void document.fonts?.ready.then(check);
-    const observer = new ResizeObserver(check);
-    observer.observe(document.documentElement);
-    return () => {
-      window.clearTimeout(late);
-      observer.disconnect();
-    };
-  }, [active, sky]);
-};
 
 const Briefing: React.FC = () => {
   const [initial] = useState(loadDraft);
@@ -225,10 +162,8 @@ const Briefing: React.FC = () => {
   const [sending, setSending] = useState(false);
   const timer = useRef<number>();
   const touch = useRef<{ x: number; y: number; t: number } | null>(null);
-  const sky = useRef<HTMLDivElement>(null);
 
   const screen = screens[index];
-  useClearSky(screen.kind === 'welcome', sky);
 
   useEffect(() => {
     const previous = document.title;
@@ -380,20 +315,6 @@ const Briefing: React.FC = () => {
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
     >
-      {screen.kind === 'welcome' && (
-        <div ref={sky} className="briefing-sky" aria-hidden="true">
-          {SKY.map((c, k) => (
-            <svg key={k} className="briefing-sky-cloud" viewBox="0 0 400 240"
-              style={{
-                top: `${c.top}%`, left: `${c.left}%`, width: `${c.width}%`,
-                opacity: c.opacity, animationDelay: `${c.delay}s`,
-              }}>
-              <path d={CLOUD} />
-            </svg>
-          ))}
-        </div>
-      )}
-
       <header className="briefing-header">
         <img src={logo} alt="Nove Arquitetura" className="briefing-logo" />
         <div className="briefing-progress">

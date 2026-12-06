@@ -30,7 +30,6 @@
   min-height: 100vh;
   min-height: 100dvh;
   box-sizing: border-box;
-  position: relative;
   display: flex;
   flex-direction: column;
   background: var(--b-cream);
@@ -80,33 +79,6 @@
 }
 
 /* Header */
-/* Sky of small clouds behind the welcome screen */
-.briefing-sky {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.briefing-sky-cloud {
-  position: absolute;
-  min-width: 56px;
-  fill: #fff;
-  animation: briefing-drift 22s ease-in-out infinite alternate;
-}
-
-@keyframes briefing-drift {
-  from { transform: translateX(-18px); }
-  to { transform: translateX(18px); }
-}
-
-.briefing-header,
-.briefing-main {
-  position: relative;
-  z-index: 1;
-}
-
 .briefing-header {
   display: flex;
   align-items: center;
@@ -1121,8 +1093,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .briefing,
-  .briefing *,
-  .briefing-sky-cloud {
+  .briefing * {
     animation: none !important;
     transition: none !important;
   }
