@@ -37,6 +37,8 @@ const AUTO_ADVANCE_MS = 420;
 const MAX_MONTHS = 60;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TEXT_TYPES = ['text', 'tel', 'email', 'number'];
+// Same as --b-cream in briefing.css
+const CREAM = '#efe8e5';
 const AUTO_TYPES = ['tiles', 'yesno', 'bars'];
 
 const isEmpty = (v: AnswerValue | undefined) =>
@@ -129,16 +131,28 @@ const Briefing: React.FC = () => {
   useEffect(() => {
     const previous = document.title;
     document.title = 'Briefing | Nove Arquitetura';
-    // App.css hides body overflow site-wide, which breaks the sticky Back/OK bar on phones
+    // The site's global CSS hides body overflow (breaks the sticky Back/OK bar) and makes body a
+    // centring flex box 100vh tall. On phones 100vh is taller than the visible area, so the form
+    // was centred in it: the site background showed above and below, and the buttons sat off-screen.
     const { body } = document;
-    const previousOverflow = body.style.overflow;
-    body.style.overflow = 'visible';
+    const previousBody = body.getAttribute('style');
+    Object.assign(body.style, { overflow: 'visible', display: 'block', minHeight: '0', minWidth: '0' });
     return () => {
       document.title = previous;
-      body.style.overflow = previousOverflow;
+      if (previousBody === null) body.removeAttribute('style');
+      else body.setAttribute('style', previousBody);
+      document.documentElement.style.removeProperty('background');
       window.clearTimeout(timer.current);
     };
   }, []);
+
+  // Paint the page behind the form in the current colour, so the rubber-band scroll on phones
+  // shows the same colour instead of the site's light background.
+  const pageBg = screen.kind === 'chapter' ? screen.chapter.bg : CREAM;
+  useEffect(() => {
+    document.documentElement.style.background = pageBg;
+    document.body.style.background = pageBg;
+  }, [pageBg]);
 
   useEffect(() => {
     if (index === DONE) return;
