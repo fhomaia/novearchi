@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nove-briefing",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  // The office logo goes into the PDF
+  "rules": [{ "type": "Data", "globs": ["**/*.png"], "fallthrough": true }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "nove-briefing",
+      "database_id": "4f3781a8-9de4-4e7e-a871-aab4c2c8d78b",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "MAIL_FROM": "Nove Arquitetura <briefing@9arquitetura.com.br>",
+    "MAIL_TO": "9arquitetura@gmail.com",
+    // Pages allowed to call the API (comma-separated)
+    "ALLOWED_ORIGINS": "https://www.9arquitetura.com.br,https://9arquitetura.com.br,http://localhost:5173"
+  }
+  // Secrets, set with `npx wrangler secret put <NAME>` (never committed):
+  //   RESEND_API_KEY    Resend API key that can send from 9arquitetura.com.br
+  //   TURNSTILE_SECRET  secret key of the Turnstile widget used on /briefing
+}

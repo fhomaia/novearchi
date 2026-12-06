@@ -3,7 +3,6 @@ import logo from '../assets/logo_9arq_vert_rgb_azul_pos_final_pc-removebg-previe
 import {
   chapters,
   RELATIONS,
-  SELF,
   type AnswerValue,
   type Answers,
   type Chapter,
@@ -11,8 +10,18 @@ import {
   type Person,
   type Question,
 } from '../briefing/questions';
+import {
+  emptyPerson,
+  formatAnswer,
+  isEmpty,
+  labelFor,
+  missingFields,
+  peopleOf,
+  validate,
+} from '../briefing/answers';
 import { briefingImages } from '../briefing/images';
 import { submitBriefing } from '../briefing/submit';
+import { useTurnstile } from '../briefing/turnstile';
 import '../styles/briefing.css';
 
 type Screen =
@@ -44,75 +53,10 @@ const AUTO_ADVANCE_MS = 420;
 const SWIPE_MIN_PX = 60;
 const SWIPE_MAX_MS = 800;
 const MAX_MONTHS = 60;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TEXT_TYPES = ['text', 'tel', 'email', 'number'];
 // Same as --b-cream in briefing.css
 const CREAM = '#efe8e5';
 const AUTO_TYPES = ['tiles', 'yesno', 'bars'];
-
-const isEmpty = (v: AnswerValue | undefined) =>
-  v == null || (Array.isArray(v) ? v.length === 0 : String(v).trim() === '');
-
-const emptyPerson = (relacao: string): Person => ({ relacao, nome: '', idade: '', ocupacao: '' });
-
-/** Residents list; the first entry is the person filling the form, named by the `nome` answer */
-const peopleOf = (answers: Answers, id: string): Person[] => {
-  const list = answers[id];
-  return Array.isArray(list) && list.length > 0 && typeof list[0] === 'object'
-    ? (list as Person[])
-    : [emptyPerson(SELF)];
-};
-
-/** Occupation can stay blank for children (a baby has none) */
-const missingFields = (person: Person, index: number): (keyof Person)[] =>
-  (['nome', 'idade', 'ocupacao'] as const).filter(
-    (field) =>
-      !(index === 0 && field === 'nome') && // the first person's name is the `nome` answer
-      !(field === 'ocupacao' && person.relacao === 'Filho(a)') &&
-      !person[field].trim(),
-  );
-
-const validate = (q: Question, answers: Answers): string | null => {
-  const v = answers[q.id];
-  if (q.type === 'people') {
-    return peopleOf(answers, q.id).some((p, i) => missingFields(p, i).length > 0)
-      ? 'Faltam alguns dados. Confira os campos marcados.'
-      : null;
-  }
-  if (!q.optional && isEmpty(v)) return 'Essa a gente precisa saber para continuar.';
-  const picked = Array.isArray(v) ? (v as string[]).includes(q.extraOn ?? '') : v === q.extraOn;
-  if (q.extraOn && picked && isEmpty(answers[`${q.id}_extra`]))
-    return 'Conta pra gente qual, no campo abaixo.';
-  if (q.type === 'email' && !isEmpty(v) && !EMAIL_RE.test(String(v).trim()))
-    return 'Confere o e-mail? Parece que falta alguma coisa.';
-  return null;
-};
-
-/** Question text with the client's first name, or without the name slot when there is none yet */
-const labelFor = (q: Question, firstName: string) =>
-  firstName ? q.label.replace('{nome}', firstName) : q.label.replace(/,? \{nome\}/, '');
-
-const months = (m: number) => (m === 0 ? 'Já' : m === 1 ? '1 mês' : `${m} meses`);
-
-/** One-line answer for the review; empty string when unanswered */
-const formatAnswer = (q: Question, answers: Answers): string => {
-  if (q.type === 'people') {
-    return peopleOf(answers, q.id)
-      .map((p, i) => {
-        const name = i === 0 ? String(answers.nome ?? '').trim() || SELF : p.nome.trim() || p.relacao;
-        const who = i === 0 ? name : `${name} (${p.relacao.toLowerCase()})`;
-        return p.idade.trim() ? `${who}, ${p.idade.trim()} anos` : who;
-      })
-      .join(' · ');
-  }
-  const v = answers[q.id];
-  if (isEmpty(v)) return '';
-  const text = typeof v === 'number' && q.type === 'stepper' ? months(v)
-    : Array.isArray(v) ? (v as string[]).join(', ')
-      : String(v).trim();
-  const extra = String(answers[`${q.id}_extra`] ?? '').trim();
-  return extra ? `${text}: ${extra}` : text;
-};
 
 const loadDraft = (): { index: number; answers: Answers } => {
   try {
@@ -148,72 +92,9 @@ const ARROW_RIGHT = 'M5 12h14M13 6l6 6-6 6';
 const ARROW_LEFT = 'M19 12H5M11 6l-6 6 6 6';
 const LIST = 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01';
 const CHECK = 'M5 12l5 5 9-10';
-// A drawn, puffy cloud, used for the sky behind the welcome screen
-const CLOUD = 'M62 196 C26 196 6 168 18 140 C-2 118 10 78 46 74 C44 38 86 18 116 34 C132 8 176 2 196 28 '
-  + 'C216 2 266 2 282 32 C312 16 358 32 356 70 C392 76 402 116 382 138 C402 164 380 200 344 198 '
-  + 'C330 226 288 228 272 206 C252 232 204 232 188 208 C168 232 118 230 104 204 C92 214 72 210 62 196 Z';
-
-/**
- * Small clouds drifting behind the welcome screen: position and width in % of the page, drift
- * delay in s. There are more than needed: the ones that would land behind text get hidden.
- */
-const SKY: { top: number; left: number; width: number; delay: number; opacity: number }[] = [
-  { top: 14, left: 4, width: 9, delay: 0, opacity: 0.9 },
-  { top: 58, left: 2, width: 13, delay: -6, opacity: 0.75 },
-  { top: 82, left: 22, width: 8, delay: -11, opacity: 0.85 },
-  { top: 10, left: 70, width: 11, delay: -3, opacity: 0.8 },
-  { top: 40, left: 84, width: 9, delay: -9, opacity: 0.9 },
-  { top: 72, left: 76, width: 14, delay: -14, opacity: 0.7 },
-  { top: 30, left: 50, width: 6, delay: -17, opacity: 0.65 },
-  { top: 88, left: 55, width: 7, delay: -4, opacity: 0.8 },
-  { top: 18, left: 40, width: 7, delay: -8, opacity: 0.7 },
-  { top: 92, left: 4, width: 10, delay: -13, opacity: 0.8 },
-  { top: 78, left: 44, width: 9, delay: -2, opacity: 0.75 },
-  { top: 22, left: 88, width: 8, delay: -15, opacity: 0.85 },
-  { top: 11, left: 28, width: 8, delay: -10, opacity: 0.8 },
-  { top: 94, left: 74, width: 9, delay: -7, opacity: 0.8 },
-];
-/** Room around text kept free of clouds; covers their side-to-side drift */
-const SKY_CLEARANCE = 28;
 
 const DARK_SWATCHES = ['#1c1a1b', '#6b4a32', '#2e3f8f', '#7a2a6e', '#6c3fa0', '#c8312b', '#2c5fb3', '#3f8a4a'];
 const QUICK_MONTHS: [number, string][] = [[0, 'Já'], [3, '3 meses'], [6, '6 meses'], [12, '1 ano'], [24, '2 anos']];
-
-/** Hides the clouds that would sit behind any text of the welcome screen, on every screen size */
-const useClearSky = (active: boolean, sky: React.RefObject<HTMLDivElement>) => {
-  useEffect(() => {
-    if (!active) return;
-    const check = () => {
-      const root = sky.current?.parentElement;
-      if (!root) return;
-      // Measure the text itself: a heading box spans the full width even where its lines are short
-      const range = document.createRange();
-      const blocks = [...root.querySelectorAll('.briefing-logo, .briefing-chapter-label, .briefing-stack > *')].map(
-        (el) => {
-          if (el.tagName === 'IMG' || el.tagName === 'BUTTON') return el.getBoundingClientRect();
-          range.selectNodeContents(el);
-          return range.getBoundingClientRect();
-        });
-      sky.current!.querySelectorAll<SVGElement>('.briefing-sky-cloud').forEach((cloud) => {
-        const c = cloud.getBoundingClientRect();
-        const hit = blocks.some((b) =>
-          c.left < b.right + SKY_CLEARANCE && c.right > b.left - SKY_CLEARANCE
-          && c.top < b.bottom + SKY_CLEARANCE && c.bottom > b.top - SKY_CLEARANCE);
-        cloud.style.visibility = hit ? 'hidden' : '';
-      });
-    };
-    check();
-    // Again once the entrance animation and the fonts have settled
-    const late = window.setTimeout(check, 700);
-    void document.fonts?.ready.then(check);
-    const observer = new ResizeObserver(check);
-    observer.observe(document.documentElement);
-    return () => {
-      window.clearTimeout(late);
-      observer.disconnect();
-    };
-  }, [active, sky]);
-};
 
 const Briefing: React.FC = () => {
   const [initial] = useState(loadDraft);
@@ -225,10 +106,8 @@ const Briefing: React.FC = () => {
   const [sending, setSending] = useState(false);
   const timer = useRef<number>();
   const touch = useRef<{ x: number; y: number; t: number } | null>(null);
-  const sky = useRef<HTMLDivElement>(null);
 
   const screen = screens[index];
-  useClearSky(screen.kind === 'welcome', sky);
 
   useEffect(() => {
     const previous = document.title;
@@ -285,7 +164,7 @@ const Briefing: React.FC = () => {
     window.scrollTo(0, 0);
   };
 
-  const send = async () => {
+  const send = async (turnstileToken: string | null) => {
     setSending(true);
     setError(null);
     try {
@@ -294,7 +173,7 @@ const Briefing: React.FC = () => {
       await submitBriefing({
         ...answers,
         moradores: [{ ...people[0], nome: String(answers.nome ?? '') }, ...people.slice(1)],
-      });
+      }, turnstileToken);
       localStorage.removeItem(DRAFT_KEY);
       setDir(1);
       setIndex(DONE);
@@ -380,20 +259,6 @@ const Briefing: React.FC = () => {
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
     >
-      {screen.kind === 'welcome' && (
-        <div ref={sky} className="briefing-sky" aria-hidden="true">
-          {SKY.map((c, k) => (
-            <svg key={k} className="briefing-sky-cloud" viewBox="0 0 400 240"
-              style={{
-                top: `${c.top}%`, left: `${c.left}%`, width: `${c.width}%`,
-                opacity: c.opacity, animationDelay: `${c.delay}s`,
-              }}>
-              <path d={CLOUD} />
-            </svg>
-          ))}
-        </div>
-      )}
-
       <header className="briefing-header">
         <img src={logo} alt="Nove Arquitetura" className="briefing-logo" />
         <div className="briefing-progress">
@@ -478,7 +343,7 @@ const Briefing: React.FC = () => {
               sending={sending}
               onOpen={jump}
               onBack={() => goTo(-1)}
-              onSend={() => void send()}
+              onSend={send}
             />
           )}
 
@@ -769,11 +634,20 @@ const ReviewScreen: React.FC<{
   sending: boolean;
   onOpen: (screenIndex: number) => void;
   onBack: () => void;
-  onSend: () => void;
+  onSend: (turnstileToken: string | null) => Promise<void>;
 }> = ({ answers, firstName, error, sending, onOpen, onBack, onSend }) => {
   const pending = questionScreens.filter((s) => validate(s.question, answers) !== null);
   const pendingIds = new Set(pending.map((s) => s.question.id));
   const ready = pending.length === 0;
+  const human = useRef<HTMLDivElement>(null);
+  const turnstile = useTurnstile(human);
+  const verifying = ready && turnstile.required && !turnstile.token && !turnstile.failed;
+
+  const send = async () => {
+    await onSend(turnstile.token);
+    // A token works once: get a new one in case this send failed and the client tries again
+    turnstile.reset();
+  };
 
   return (
     <div className="briefing-question briefing-review">
@@ -813,15 +687,24 @@ const ReviewScreen: React.FC<{
         </section>
       ))}
 
+      {/* Turnstile: invisible, unless Cloudflare asks the person to tick a box here */}
+      <div ref={human} className="briefing-turnstile" />
+      {turnstile.failed && (
+        <p role="alert" className="briefing-error">
+          Não conseguimos confirmar o envio pelo seu navegador. Recarregue a página e tente de novo; suas respostas
+          estão salvas.
+        </p>
+      )}
       {error && <p role="alert" className="briefing-error">{error}</p>}
 
       <div className="briefing-row briefing-actions">
         <button type="button" className="briefing-round" onClick={onBack} aria-label="Voltar">
           <Icon d={ARROW_LEFT} />
         </button>
-        <button type="button" className="briefing-ok lift" onClick={onSend} disabled={!ready || sending}
+        <button type="button" className="briefing-ok lift" onClick={() => void send()}
+          disabled={!ready || sending || (turnstile.required && !turnstile.token)}
           aria-describedby={ready ? undefined : 'briefing-pending'}>
-          {sending ? 'Enviando…' : 'Enviar briefing'} <Icon d={CHECK} size={20} width={2.6} />
+          {sending ? 'Enviando…' : verifying ? 'Verificando…' : 'Enviar briefing'} <Icon d={CHECK} size={20} width={2.6} />
         </button>
         {!ready && (
           <button type="button" id="briefing-pending" className="briefing-link" onClick={() => onOpen(pending[0].index)}>
