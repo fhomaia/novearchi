@@ -19,6 +19,7 @@ type Screen =
   | { kind: 'welcome' }
   | { kind: 'chapter'; ci: number; chapter: Chapter }
   | { kind: 'question'; ci: number; qi: number; chapter: Chapter; question: Question }
+  | { kind: 'review' }
   | { kind: 'done' };
 
 const screens: Screen[] = [
@@ -27,10 +28,15 @@ const screens: Screen[] = [
     { kind: 'chapter', ci, chapter },
     ...chapter.questions.map((question, qi): Screen => ({ kind: 'question', ci, qi, chapter, question })),
   ]),
+  { kind: 'review' },
   { kind: 'done' },
 ];
 const DONE = screens.length - 1;
-const LAST_QUESTION = DONE - 1;
+const REVIEW = DONE - 1;
+
+/** Where each question lives in `screens`, for jumping to it from the review */
+const questionScreens = screens.flatMap((screen, index) =>
+  screen.kind === 'question' ? [{ ...screen, index }] : []);
 
 const DRAFT_KEY = 'nove-briefing-draft';
 const AUTO_ADVANCE_MS = 420;
@@ -79,6 +85,32 @@ const validate = (q: Question, answers: Answers): string | null => {
   return null;
 };
 
+/** Question text with the client's first name, or without the name slot when there is none yet */
+const labelFor = (q: Question, firstName: string) =>
+  firstName ? q.label.replace('{nome}', firstName) : q.label.replace(/,? \{nome\}/, '');
+
+const months = (m: number) => (m === 0 ? 'Já' : m === 1 ? '1 mês' : `${m} meses`);
+
+/** One-line answer for the review; empty string when unanswered */
+const formatAnswer = (q: Question, answers: Answers): string => {
+  if (q.type === 'people') {
+    return peopleOf(answers, q.id)
+      .map((p, i) => {
+        const name = i === 0 ? String(answers.nome ?? '').trim() || SELF : p.nome.trim() || p.relacao;
+        const who = i === 0 ? name : `${name} (${p.relacao.toLowerCase()})`;
+        return p.idade.trim() ? `${who}, ${p.idade.trim()} anos` : who;
+      })
+      .join(' · ');
+  }
+  const v = answers[q.id];
+  if (isEmpty(v)) return '';
+  const text = typeof v === 'number' && q.type === 'stepper' ? months(v)
+    : Array.isArray(v) ? (v as string[]).join(', ')
+      : String(v).trim();
+  const extra = String(answers[`${q.id}_extra`] ?? '').trim();
+  return extra ? `${text}: ${extra}` : text;
+};
+
 const loadDraft = (): { index: number; answers: Answers } => {
   try {
     const draft = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null');
@@ -111,10 +143,74 @@ const Icon: React.FC<{ d: string; size?: number; width?: number }> = ({ d, size 
 );
 const ARROW_RIGHT = 'M5 12h14M13 6l6 6-6 6';
 const ARROW_LEFT = 'M19 12H5M11 6l-6 6 6 6';
+const LIST = 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01';
 const CHECK = 'M5 12l5 5 9-10';
+// A drawn, puffy cloud, used for the sky behind the welcome screen
+const CLOUD = 'M62 196 C26 196 6 168 18 140 C-2 118 10 78 46 74 C44 38 86 18 116 34 C132 8 176 2 196 28 '
+  + 'C216 2 266 2 282 32 C312 16 358 32 356 70 C392 76 402 116 382 138 C402 164 380 200 344 198 '
+  + 'C330 226 288 228 272 206 C252 232 204 232 188 208 C168 232 118 230 104 204 C92 214 72 210 62 196 Z';
+
+/**
+ * Small clouds drifting behind the welcome screen: position and width in % of the page, drift
+ * delay in s. There are more than needed: the ones that would land behind text get hidden.
+ */
+const SKY: { top: number; left: number; width: number; delay: number; opacity: number }[] = [
+  { top: 14, left: 4, width: 9, delay: 0, opacity: 0.9 },
+  { top: 58, left: 2, width: 13, delay: -6, opacity: 0.75 },
+  { top: 82, left: 22, width: 8, delay: -11, opacity: 0.85 },
+  { top: 10, left: 70, width: 11, delay: -3, opacity: 0.8 },
+  { top: 40, left: 84, width: 9, delay: -9, opacity: 0.9 },
+  { top: 72, left: 76, width: 14, delay: -14, opacity: 0.7 },
+  { top: 30, left: 50, width: 6, delay: -17, opacity: 0.65 },
+  { top: 88, left: 55, width: 7, delay: -4, opacity: 0.8 },
+  { top: 18, left: 40, width: 7, delay: -8, opacity: 0.7 },
+  { top: 92, left: 4, width: 10, delay: -13, opacity: 0.8 },
+  { top: 78, left: 44, width: 9, delay: -2, opacity: 0.75 },
+  { top: 22, left: 88, width: 8, delay: -15, opacity: 0.85 },
+  { top: 11, left: 28, width: 8, delay: -10, opacity: 0.8 },
+  { top: 94, left: 74, width: 9, delay: -7, opacity: 0.8 },
+];
+/** Room around text kept free of clouds; covers their side-to-side drift */
+const SKY_CLEARANCE = 28;
 
 const DARK_SWATCHES = ['#1c1a1b', '#6b4a32', '#2e3f8f', '#7a2a6e', '#6c3fa0', '#c8312b', '#2c5fb3', '#3f8a4a'];
 const QUICK_MONTHS: [number, string][] = [[0, 'Já'], [3, '3 meses'], [6, '6 meses'], [12, '1 ano'], [24, '2 anos']];
+
+/** Hides the clouds that would sit behind any text of the welcome screen, on every screen size */
+const useClearSky = (active: boolean, sky: React.RefObject<HTMLDivElement>) => {
+  useEffect(() => {
+    if (!active) return;
+    const check = () => {
+      const root = sky.current?.parentElement;
+      if (!root) return;
+      // Measure the text itself: a heading box spans the full width even where its lines are short
+      const range = document.createRange();
+      const blocks = [...root.querySelectorAll('.briefing-logo, .briefing-chapter-label, .briefing-stack > *')].map(
+        (el) => {
+          if (el.tagName === 'IMG' || el.tagName === 'BUTTON') return el.getBoundingClientRect();
+          range.selectNodeContents(el);
+          return range.getBoundingClientRect();
+        });
+      sky.current!.querySelectorAll<SVGElement>('.briefing-sky-cloud').forEach((cloud) => {
+        const c = cloud.getBoundingClientRect();
+        const hit = blocks.some((b) =>
+          c.left < b.right + SKY_CLEARANCE && c.right > b.left - SKY_CLEARANCE
+          && c.top < b.bottom + SKY_CLEARANCE && c.bottom > b.top - SKY_CLEARANCE);
+        cloud.style.visibility = hit ? 'hidden' : '';
+      });
+    };
+    check();
+    // Again once the entrance animation and the fonts have settled
+    const late = window.setTimeout(check, 700);
+    void document.fonts?.ready.then(check);
+    const observer = new ResizeObserver(check);
+    observer.observe(document.documentElement);
+    return () => {
+      window.clearTimeout(late);
+      observer.disconnect();
+    };
+  }, [active, sky]);
+};
 
 const Briefing: React.FC = () => {
   const [initial] = useState(loadDraft);
@@ -124,9 +220,13 @@ const Briefing: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
   const [sending, setSending] = useState(false);
+  // Set when a question was opened from the review: OK then goes straight back to it
+  const [fromReview, setFromReview] = useState(false);
   const timer = useRef<number>();
+  const sky = useRef<HTMLDivElement>(null);
 
   const screen = screens[index];
+  useClearSky(screen.kind === 'welcome', sky);
 
   useEffect(() => {
     const previous = document.title;
@@ -136,7 +236,11 @@ const Briefing: React.FC = () => {
     // was centred in it: the site background showed above and below, and the buttons sat off-screen.
     const { body } = document;
     const previousBody = body.getAttribute('style');
-    Object.assign(body.style, { overflow: 'visible', display: 'block', minHeight: '0', minWidth: '0' });
+    // place-items is reset too: browsers now honour it in block layout, which shrank the form
+    // to its content width and centred it on desktop.
+    Object.assign(body.style, {
+      overflow: 'visible', display: 'block', placeItems: 'normal', minHeight: '0', minWidth: '0',
+    });
     return () => {
       document.title = previous;
       if (previousBody === null) body.removeAttribute('style');
@@ -167,9 +271,25 @@ const Briefing: React.FC = () => {
     window.clearTimeout(timer.current);
     setDir(delta);
     setError(null);
-    setIndex((i) => Math.max(0, Math.min(LAST_QUESTION, i + delta)));
+    setIndex((i) => Math.max(0, Math.min(REVIEW, i + delta)));
     window.scrollTo(0, 0);
   };
+
+  const jump = (target: number) => {
+    window.clearTimeout(timer.current);
+    setDir(1);
+    setError(null);
+    setIndex(target);
+    if (target === REVIEW) setFromReview(false);
+    window.scrollTo(0, 0);
+  };
+
+  const openFromReview = (target: number) => {
+    jump(target);
+    setFromReview(true);
+  };
+
+  const advance = () => (fromReview ? jump(REVIEW) : goTo(1));
 
   const send = async () => {
     setSending(true);
@@ -200,10 +320,8 @@ const Briefing: React.FC = () => {
         setShakeKey((k) => k + 1);
         return;
       }
-      if (index === LAST_QUESTION) {
-        void send();
-        return;
-      }
+      advance();
+      return;
     }
     goTo(1);
   };
@@ -215,20 +333,23 @@ const Briefing: React.FC = () => {
 
   const restart = () => {
     setAnswers({});
+    setFromReview(false);
     setDir(1);
     setIndex(0);
   };
 
   const onColor = screen.kind === 'chapter';
   const firstName = String(answers.nome ?? '').trim().split(/\s+/)[0];
+  const showSummaryButton = screen.kind === 'chapter' || screen.kind === 'question';
 
   const chapterLabel =
     screen.kind === 'welcome' ? 'Briefing de projeto'
       : screen.kind === 'done' ? 'Concluído'
-        : `${screen.ci + 1}. ${screen.chapter.title}`;
+        : screen.kind === 'review' ? 'Resumo'
+          : `${screen.ci + 1}. ${screen.chapter.title}`;
 
   const segmentFill = (ci: number) => {
-    if (screen.kind === 'done') return 100;
+    if (screen.kind === 'done' || screen.kind === 'review') return 100;
     if (screen.kind === 'welcome') return 0;
     if (ci < screen.ci) return 100;
     if (ci > screen.ci) return 0;
@@ -240,6 +361,20 @@ const Briefing: React.FC = () => {
       className={`briefing${onColor ? ' briefing--on-color' : ''}`}
       style={onColor ? { background: screen.chapter.bg, color: screen.chapter.fg } : undefined}
     >
+      {screen.kind === 'welcome' && (
+        <div ref={sky} className="briefing-sky" aria-hidden="true">
+          {SKY.map((c, k) => (
+            <svg key={k} className="briefing-sky-cloud" viewBox="0 0 400 240"
+              style={{
+                top: `${c.top}%`, left: `${c.left}%`, width: `${c.width}%`,
+                opacity: c.opacity, animationDelay: `${c.delay}s`,
+              }}>
+              <path d={CLOUD} />
+            </svg>
+          ))}
+        </div>
+      )}
+
       <header className="briefing-header">
         <img src={logo} alt="Nove Arquitetura" className="briefing-logo" />
         <div className="briefing-progress">
@@ -250,7 +385,14 @@ const Briefing: React.FC = () => {
               </div>
             ))}
           </div>
-          <div className="briefing-chapter-label">{chapterLabel}</div>
+          <div className="briefing-progress-row">
+            <div className="briefing-chapter-label">{chapterLabel}</div>
+            {showSummaryButton && (
+              <button type="button" className="briefing-summary-btn" onClick={() => jump(REVIEW)}>
+                <Icon d={LIST} size={18} /> Resumo
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -258,7 +400,7 @@ const Briefing: React.FC = () => {
         <div key={index} className={`briefing-screen ${dir < 0 ? 'briefing-screen--back' : ''}`}>
           {screen.kind === 'welcome' && (
             <div className="briefing-stack">
-              <h1 className="briefing-display">Vamos desenhar a sua casa juntos.</h1>
+              <h1 className="briefing-display">Conta pra gente como é a casa dos seus sonhos.</h1>
               <p className="briefing-lead">
                 São {chapters.length} etapas curtinhas sobre como você vive, do que gosta e o que sonha. Leva uns 15
                 minutos, e suas respostas ficam salvas se precisar parar no meio.
@@ -297,17 +439,27 @@ const Briefing: React.FC = () => {
               counter={`${screen.qi + 1} de ${screen.chapter.questions.length}`}
               firstName={firstName}
               answers={answers}
-              isLast={index === LAST_QUESTION}
               error={error}
               shakeKey={shakeKey}
-              sending={sending}
               onAnswer={setAnswer}
               onAutoAdvance={() => {
                 window.clearTimeout(timer.current);
-                timer.current = window.setTimeout(() => goTo(1), AUTO_ADVANCE_MS);
+                timer.current = window.setTimeout(advance, AUTO_ADVANCE_MS);
               }}
               onNext={next}
               onBack={() => goTo(-1)}
+            />
+          )}
+
+          {screen.kind === 'review' && (
+            <ReviewScreen
+              answers={answers}
+              firstName={firstName}
+              error={error}
+              sending={sending}
+              onOpen={openFromReview}
+              onBack={() => goTo(-1)}
+              onSend={() => void send()}
             />
           )}
 
@@ -337,10 +489,8 @@ interface QuestionScreenProps {
   counter: string;
   firstName: string;
   answers: Answers;
-  isLast: boolean;
   error: string | null;
   shakeKey: number;
-  sending: boolean;
   onAnswer: (id: string, value: AnswerValue) => void;
   onAutoAdvance: () => void;
   onNext: () => void;
@@ -348,14 +498,14 @@ interface QuestionScreenProps {
 }
 
 const QuestionScreen: React.FC<QuestionScreenProps> = ({
-  question: q, counter, firstName, answers, isLast, error, shakeKey, sending, onAnswer, onAutoAdvance, onNext, onBack,
+  question: q, counter, firstName, answers, error, shakeKey, onAnswer, onAutoAdvance, onNext, onBack,
 }) => {
   const value = answers[q.id];
   const selected: string[] = q.multi ? ((value as string[] | undefined) ?? []) : [];
   const isOn = (label: string) => (q.multi ? selected.includes(label) : value === label);
 
   const extraOpen = !!q.extra && (!q.extraOn || isOn(q.extraOn));
-  const autoAdvance = !q.multi && AUTO_TYPES.includes(q.type) && !extraOpen && !isLast;
+  const autoAdvance = !q.multi && AUTO_TYPES.includes(q.type) && !extraOpen;
   const filled = !isEmpty(value);
 
   const pick = (label: string) => {
@@ -367,7 +517,7 @@ const QuestionScreen: React.FC<QuestionScreenProps> = ({
       return;
     }
     onAnswer(q.id, label);
-    if (!isLast && AUTO_TYPES.includes(q.type) && label !== q.extraOn) onAutoAdvance();
+    if (AUTO_TYPES.includes(q.type) && label !== q.extraOn) onAutoAdvance();
   };
 
   const onEnter = (e: React.KeyboardEvent) => {
@@ -377,9 +527,9 @@ const QuestionScreen: React.FC<QuestionScreenProps> = ({
     }
   };
 
-  const label = firstName ? q.label.replace('{nome}', firstName) : q.label.replace(/,? \{nome\}/, '');
+  const label = labelFor(q, firstName);
   const labelId = `q-${q.id}`;
-  const months = typeof value === 'number' ? value : null;
+  const monthCount = typeof value === 'number' ? value : null;
   const setMonths = (m: number) => onAnswer(q.id, Math.max(0, Math.min(MAX_MONTHS, m)));
   const textValue = value == null || Array.isArray(value) ? '' : String(value);
 
@@ -526,22 +676,22 @@ const QuestionScreen: React.FC<QuestionScreenProps> = ({
         <div className="briefing-stepper">
           <div className="briefing-stepper-row">
             <button type="button" className="briefing-stepper-btn lift" aria-label="Menos um mês"
-              onClick={() => setMonths((months ?? 1) - 1)}>
+              onClick={() => setMonths((monthCount ?? 1) - 1)}>
               <Icon d="M5 12h14" size={26} width={2.6} />
             </button>
             <div className="briefing-stepper-value" aria-live="polite">
-              <span>{months ?? '–'}</span>
-              <small>{months === 0 ? 'imediatamente' : months === 1 ? 'mês' : 'meses'}</small>
+              <span>{monthCount ?? '–'}</span>
+              <small>{monthCount === 0 ? 'imediatamente' : monthCount === 1 ? 'mês' : 'meses'}</small>
             </div>
             <button type="button" className="briefing-stepper-btn briefing-stepper-btn--plus lift"
-              aria-label="Mais um mês" onClick={() => setMonths((months ?? 0) + 1)}>
+              aria-label="Mais um mês" onClick={() => setMonths((monthCount ?? 0) + 1)}>
               <Icon d="M5 12h14M12 5v14" size={26} width={2.6} />
             </button>
           </div>
           <div className="briefing-pills">
             {QUICK_MONTHS.map(([m, text]) => (
               <button key={m} type="button" className="briefing-choice briefing-choice--small lift"
-                aria-pressed={months === m} onClick={() => setMonths(m)}>
+                aria-pressed={monthCount === m} onClick={() => setMonths(m)}>
                 {text}
               </button>
             ))}
@@ -578,15 +728,86 @@ const QuestionScreen: React.FC<QuestionScreenProps> = ({
           <Icon d={ARROW_LEFT} />
         </button>
         {(!autoAdvance || filled) && (
-          <button type="button" className="briefing-ok lift" onClick={onNext} disabled={sending}>
-            {sending ? 'Enviando…' : isLast ? 'Enviar briefing' : 'OK'} <Icon d={CHECK} size={20} width={2.6} />
+          <button type="button" className="briefing-ok lift" onClick={onNext}>
+            OK <Icon d={CHECK} size={20} width={2.6} />
           </button>
         )}
-        {q.optional && !filled && !isLast && (
+        {q.optional && !filled && (
           <button type="button" className="briefing-link" onClick={onNext}>Pular</button>
         )}
         {TEXT_TYPES.includes(q.type) && (
           <span className="briefing-enter-hint">ou aperte <b>Enter ↵</b></span>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const ReviewScreen: React.FC<{
+  answers: Answers;
+  firstName: string;
+  error: string | null;
+  sending: boolean;
+  onOpen: (screenIndex: number) => void;
+  onBack: () => void;
+  onSend: () => void;
+}> = ({ answers, firstName, error, sending, onOpen, onBack, onSend }) => {
+  const pending = questionScreens.filter((s) => validate(s.question, answers) !== null);
+  const pendingIds = new Set(pending.map((s) => s.question.id));
+  const ready = pending.length === 0;
+
+  return (
+    <div className="briefing-question briefing-review">
+      <div className="briefing-question-head">
+        <h2 className="briefing-label">{firstName ? `Quase lá, ${firstName}!` : 'Quase lá!'}</h2>
+        <p className="briefing-hint">
+          {ready
+            ? 'Confira suas respostas. Toque em qualquer pergunta para mudar a resposta.'
+            : `Falta${pending.length > 1 ? 'm' : ''} ${pending.length} resposta${pending.length > 1 ? 's' : ''} `
+              + 'obrigatória' + (pending.length > 1 ? 's' : '') + ', marcada' + (pending.length > 1 ? 's' : '')
+              + ' em vermelho. Toque numa pergunta para ir até ela.'}
+        </p>
+      </div>
+
+      {chapters.map((chapter, ci) => (
+        <section key={chapter.title} className="briefing-review-chapter">
+          <h3 className="briefing-review-title">{ci + 1}. {chapter.title}</h3>
+          <ul className="briefing-review-list">
+            {questionScreens.filter((s) => s.ci === ci).map(({ question: q, index }) => {
+              const answer = formatAnswer(q, answers);
+              const missing = pendingIds.has(q.id);
+              return (
+                <li key={q.id}>
+                  <button type="button" className={`briefing-review-item${missing ? ' briefing-review-item--missing' : ''}`}
+                    onClick={() => onOpen(index)}>
+                    <span className="briefing-review-question">{labelFor(q, firstName)}</span>
+                    <span className="briefing-review-answer">
+                      {missing ? (answer ? `${answer} (confira)` : 'Falta responder')
+                        : answer || 'Não respondida'}
+                    </span>
+                    <Icon d={missing ? 'M12 8v5M12 16.5h.01' : 'M9 6l6 6-6 6'} size={20} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+
+      {error && <p role="alert" className="briefing-error">{error}</p>}
+
+      <div className="briefing-row briefing-actions">
+        <button type="button" className="briefing-round" onClick={onBack} aria-label="Voltar">
+          <Icon d={ARROW_LEFT} />
+        </button>
+        <button type="button" className="briefing-ok lift" onClick={onSend} disabled={!ready || sending}
+          aria-describedby={ready ? undefined : 'briefing-pending'}>
+          {sending ? 'Enviando…' : 'Enviar briefing'} <Icon d={CHECK} size={20} width={2.6} />
+        </button>
+        {!ready && (
+          <button type="button" id="briefing-pending" className="briefing-link" onClick={() => onOpen(pending[0].index)}>
+            Responder pendentes ({pending.length})
+          </button>
         )}
       </div>
     </div>

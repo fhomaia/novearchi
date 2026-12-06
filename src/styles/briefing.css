@@ -30,6 +30,7 @@
   min-height: 100vh;
   min-height: 100dvh;
   box-sizing: border-box;
+  position: relative;
   display: flex;
   flex-direction: column;
   background: var(--b-cream);
@@ -79,6 +80,33 @@
 }
 
 /* Header */
+/* Sky of small clouds behind the welcome screen */
+.briefing-sky {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.briefing-sky-cloud {
+  position: absolute;
+  min-width: 56px;
+  fill: #fff;
+  animation: briefing-drift 22s ease-in-out infinite alternate;
+}
+
+@keyframes briefing-drift {
+  from { transform: translateX(-18px); }
+  to { transform: translateX(18px); }
+}
+
+.briefing-header,
+.briefing-main {
+  position: relative;
+  z-index: 1;
+}
+
 .briefing-header {
   display: flex;
   align-items: center;
@@ -130,6 +158,34 @@
 
 .briefing--on-color .briefing-segment > div {
   background: currentColor;
+}
+
+.briefing-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.briefing-summary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1.5px solid;
+  --b-bd: currentColor;
+  border-radius: 16px;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  transition: opacity 0.18s;
+}
+
+.briefing-summary-btn:hover {
+  opacity: 0.7;
 }
 
 .briefing-chapter-label {
@@ -414,6 +470,89 @@
   font-weight: 500;
   color: var(--b-error);
   animation: briefing-shake 0.4s both;
+}
+
+/* Review */
+.briefing-review-chapter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:where(.briefing) h3.briefing-review-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--b-orange-text);
+}
+
+.briefing-review-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid rgba(57, 53, 54, 0.15);
+}
+
+.briefing-review-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 14px 4px;
+  border: 0;
+  border-bottom: 1px solid rgba(57, 53, 54, 0.15);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  transition: background 0.18s;
+}
+
+.briefing .briefing-review-item,
+.briefing .briefing-review-item:hover {
+  border-color: rgba(57, 53, 54, 0.15);
+}
+
+.briefing-review-item:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.briefing-review-item > svg {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  opacity: 0.5;
+}
+
+.briefing-review-question {
+  font-size: 15px;
+  color: var(--b-blue);
+}
+
+.briefing-review-answer {
+  font-size: 17px;
+  font-weight: 500;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.briefing-review-item--missing .briefing-review-answer,
+.briefing-review-item--missing > svg {
+  color: var(--b-error);
+  opacity: 1;
+}
+
+.briefing-review-item--missing {
+  box-shadow: inset 3px 0 0 var(--b-error);
+  padding-left: 14px;
+}
+
+.briefing-review .briefing-ok:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* Tiles */
@@ -982,8 +1121,18 @@
 
 @media (prefers-reduced-motion: reduce) {
   .briefing,
-  .briefing * {
+  .briefing *,
+  .briefing-sky-cloud {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* The review is a long list: keep Back/Send in reach on every screen size */
+.briefing-review .briefing-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: 14px calc(14px + env(safe-area-inset-bottom));
+  background: var(--b-cream);
 }
