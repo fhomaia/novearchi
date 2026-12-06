@@ -522,6 +522,10 @@
   padding-left: 14px;
 }
 
+.briefing-turnstile:empty {
+  display: none;
+}
+
 .briefing-review .briefing-ok:disabled {
   opacity: 0.4;
   cursor: not-allowed;

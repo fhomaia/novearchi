@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `npm run dev`. These Turnstile values are Cloudflare's public test
+# secret (always passes). Leave RESEND_API_KEY empty to skip the email and only log it.
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+RESEND_API_KEY=

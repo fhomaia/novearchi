@@ -3,7 +3,6 @@ import logo from '../assets/logo_9arq_vert_rgb_azul_pos_final_pc-removebg-previe
 import {
   chapters,
   RELATIONS,
-  SELF,
   type AnswerValue,
   type Answers,
   type Chapter,
@@ -11,8 +10,18 @@ import {
   type Person,
   type Question,
 } from '../briefing/questions';
+import {
+  emptyPerson,
+  formatAnswer,
+  isEmpty,
+  labelFor,
+  missingFields,
+  peopleOf,
+  validate,
+} from '../briefing/answers';
 import { briefingImages } from '../briefing/images';
 import { submitBriefing } from '../briefing/submit';
+import { useTurnstile } from '../briefing/turnstile';
 import '../styles/briefing.css';
 
 type Screen =
@@ -44,75 +53,10 @@ const AUTO_ADVANCE_MS = 420;
 const SWIPE_MIN_PX = 60;
 const SWIPE_MAX_MS = 800;
 const MAX_MONTHS = 60;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TEXT_TYPES = ['text', 'tel', 'email', 'number'];
 // Same as --b-cream in briefing.css
 const CREAM = '#efe8e5';
 const AUTO_TYPES = ['tiles', 'yesno', 'bars'];
-
-const isEmpty = (v: AnswerValue | undefined) =>
-  v == null || (Array.isArray(v) ? v.length === 0 : String(v).trim() === '');
-
-const emptyPerson = (relacao: string): Person => ({ relacao, nome: '', idade: '', ocupacao: '' });
-
-/** Residents list; the first entry is the person filling the form, named by the `nome` answer */
-const peopleOf = (answers: Answers, id: string): Person[] => {
-  const list = answers[id];
-  return Array.isArray(list) && list.length > 0 && typeof list[0] === 'object'
-    ? (list as Person[])
-    : [emptyPerson(SELF)];
-};
-
-/** Occupation can stay blank for children (a baby has none) */
-const missingFields = (person: Person, index: number): (keyof Person)[] =>
-  (['nome', 'idade', 'ocupacao'] as const).filter(
-    (field) =>
-      !(index === 0 && field === 'nome') && // the first person's name is the `nome` answer
-      !(field === 'ocupacao' && person.relacao === 'Filho(a)') &&
-      !person[field].trim(),
-  );
-
-const validate = (q: Question, answers: Answers): string | null => {
-  const v = answers[q.id];
-  if (q.type === 'people') {
-    return peopleOf(answers, q.id).some((p, i) => missingFields(p, i).length > 0)
-      ? 'Faltam alguns dados. Confira os campos marcados.'
-      : null;
-  }
-  if (!q.optional && isEmpty(v)) return 'Essa a gente precisa saber para continuar.';
-  const picked = Array.isArray(v) ? (v as string[]).includes(q.extraOn ?? '') : v === q.extraOn;
-  if (q.extraOn && picked && isEmpty(answers[`${q.id}_extra`]))
-    return 'Conta pra gente qual, no campo abaixo.';
-  if (q.type === 'email' && !isEmpty(v) && !EMAIL_RE.test(String(v).trim()))
-    return 'Confere o e-mail? Parece que falta alguma coisa.';
-  return null;
-};
-
-/** Question text with the client's first name, or without the name slot when there is none yet */
-const labelFor = (q: Question, firstName: string) =>
-  firstName ? q.label.replace('{nome}', firstName) : q.label.replace(/,? \{nome\}/, '');
-
-const months = (m: number) => (m === 0 ? 'Já' : m === 1 ? '1 mês' : `${m} meses`);
-
-/** One-line answer for the review; empty string when unanswered */
-const formatAnswer = (q: Question, answers: Answers): string => {
-  if (q.type === 'people') {
-    return peopleOf(answers, q.id)
-      .map((p, i) => {
-        const name = i === 0 ? String(answers.nome ?? '').trim() || SELF : p.nome.trim() || p.relacao;
-        const who = i === 0 ? name : `${name} (${p.relacao.toLowerCase()})`;
-        return p.idade.trim() ? `${who}, ${p.idade.trim()} anos` : who;
-      })
-      .join(' · ');
-  }
-  const v = answers[q.id];
-  if (isEmpty(v)) return '';
-  const text = typeof v === 'number' && q.type === 'stepper' ? months(v)
-    : Array.isArray(v) ? (v as string[]).join(', ')
-      : String(v).trim();
-  const extra = String(answers[`${q.id}_extra`] ?? '').trim();
-  return extra ? `${text}: ${extra}` : text;
-};
 
 const loadDraft = (): { index: number; answers: Answers } => {
   try {
@@ -220,7 +164,7 @@ const Briefing: React.FC = () => {
     window.scrollTo(0, 0);
   };
 
-  const send = async () => {
+  const send = async (turnstileToken: string | null) => {
     setSending(true);
     setError(null);
     try {
@@ -229,7 +173,7 @@ const Briefing: React.FC = () => {
       await submitBriefing({
         ...answers,
         moradores: [{ ...people[0], nome: String(answers.nome ?? '') }, ...people.slice(1)],
-      });
+      }, turnstileToken);
       localStorage.removeItem(DRAFT_KEY);
       setDir(1);
       setIndex(DONE);
@@ -399,7 +343,7 @@ const Briefing: React.FC = () => {
               sending={sending}
               onOpen={jump}
               onBack={() => goTo(-1)}
-              onSend={() => void send()}
+              onSend={send}
             />
           )}
 
@@ -690,11 +634,20 @@ const ReviewScreen: React.FC<{
   sending: boolean;
   onOpen: (screenIndex: number) => void;
   onBack: () => void;
-  onSend: () => void;
+  onSend: (turnstileToken: string | null) => Promise<void>;
 }> = ({ answers, firstName, error, sending, onOpen, onBack, onSend }) => {
   const pending = questionScreens.filter((s) => validate(s.question, answers) !== null);
   const pendingIds = new Set(pending.map((s) => s.question.id));
   const ready = pending.length === 0;
+  const human = useRef<HTMLDivElement>(null);
+  const turnstile = useTurnstile(human);
+  const verifying = ready && turnstile.required && !turnstile.token && !turnstile.failed;
+
+  const send = async () => {
+    await onSend(turnstile.token);
+    // A token works once: get a new one in case this send failed and the client tries again
+    turnstile.reset();
+  };
 
   return (
     <div className="briefing-question briefing-review">
@@ -734,15 +687,24 @@ const ReviewScreen: React.FC<{
         </section>
       ))}
 
+      {/* Turnstile: invisible, unless Cloudflare asks the person to tick a box here */}
+      <div ref={human} className="briefing-turnstile" />
+      {turnstile.failed && (
+        <p role="alert" className="briefing-error">
+          Não conseguimos confirmar o envio pelo seu navegador. Recarregue a página e tente de novo; suas respostas
+          estão salvas.
+        </p>
+      )}
       {error && <p role="alert" className="briefing-error">{error}</p>}
 
       <div className="briefing-row briefing-actions">
         <button type="button" className="briefing-round" onClick={onBack} aria-label="Voltar">
           <Icon d={ARROW_LEFT} />
         </button>
-        <button type="button" className="briefing-ok lift" onClick={onSend} disabled={!ready || sending}
+        <button type="button" className="briefing-ok lift" onClick={() => void send()}
+          disabled={!ready || sending || (turnstile.required && !turnstile.token)}
           aria-describedby={ready ? undefined : 'briefing-pending'}>
-          {sending ? 'Enviando…' : 'Enviar briefing'} <Icon d={CHECK} size={20} width={2.6} />
+          {sending ? 'Enviando…' : verifying ? 'Verificando…' : 'Enviar briefing'} <Icon d={CHECK} size={20} width={2.6} />
         </button>
         {!ready && (
           <button type="button" id="briefing-pending" className="briefing-link" onClick={() => onOpen(pending[0].index)}>

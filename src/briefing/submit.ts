@@ -1,10 +1,10 @@
 import type { Answers } from './questions';
 
-// Set in .env.local / the deploy environment once the worker exists, e.g.
+// Set in .env.production / .env.local, e.g.
 // VITE_BRIEFING_API_URL=https://nove-briefing.<account>.workers.dev
 const API_URL = import.meta.env.VITE_BRIEFING_API_URL as string | undefined;
 
-export async function submitBriefing(answers: Answers): Promise<void> {
+export async function submitBriefing(answers: Answers, turnstileToken: string | null): Promise<void> {
   if (!API_URL) {
     if (import.meta.env.DEV) {
       console.info('[briefing] VITE_BRIEFING_API_URL not set; pretending to send', answers);
@@ -17,7 +17,7 @@ export async function submitBriefing(answers: Answers): Promise<void> {
   const response = await fetch(`${API_URL.replace(/\/$/, '')}/api/briefing`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ answers }),
+    body: JSON.stringify({ answers, turnstileToken }),
   });
-  if (!response.ok) throw new Error(`Briefing API answered ${response.status}`);
+  if (!response.ok) throw new Error(`Briefing API answered ${response.status}: ${await response.text()}`);
 }
