@@ -11,6 +11,9 @@ const PERIODS = [
 const ZONE = 'America/Sao_Paulo';
 const DAY = 86_400_000;
 
+// Charts alternate between the two Nove colours (each chart is one series: the hue only sets the panels apart)
+const HUES = { blue: 'var(--blue)', orange: 'var(--orange)' };
+
 interface Bar {
   label: string;
   n: number;
@@ -59,44 +62,16 @@ const banded = (values: number[], bands: { label: string; max: number }[]): Bar[
     n: values.filter((v) => v <= band.max && (i === 0 || v > bands[i - 1].max)).length,
   }));
 
-/** "De R$20.000,00 a R$50.000,00" -> "R$20 a 50 mil"; amounts of the old form's ranges */
-function oldRange(text: string): { label: string; from: number } | null {
-  if (!/^(de|até|acima de) r\$/i.test(text.trim())) return null;
-  const amounts = [...text.matchAll(/R\$\s?([\d.]+)/gi)].map((m) => Number(m[1].replace(/\./g, '')) / 1000);
-  if (!amounts.length) return null;
-  const k = (n: number) => `${n.toLocaleString('pt-BR')}`;
-  const label = /^até/i.test(text.trim())
-    ? `Até R$${k(amounts[0])} mil`
-    : /^acima/i.test(text.trim())
-      ? `Acima de R$${k(amounts[0])} mil`
-      : `R$${k(amounts[0])} a ${k(amounts[1] ?? amounts[0])} mil`;
-  return { label, from: /^até/i.test(text.trim()) ? 0 : amounts[0] };
-}
-
-/** Today's ranges in form order, then the old form's ranges (they don't line up, so they stay apart) */
-function budgets(rows: ProfileRow[]): { current: Bar[]; old: Bar[] } {
-  const current = new Map<string, number>(BUDGETS.filter((b) => b.label !== 'Outro').map((b) => [b.short, 0]));
-  const old = new Map<string, { n: number; from: number }>();
+/** Ranges in form order; an amount typed under "Outro" counts as "Outro valor" */
+function budgets(rows: ProfileRow[]): Bar[] {
+  const counts = new Map<string, number>(BUDGETS.filter((b) => b.label !== 'Outro').map((b) => [b.short, 0]));
   for (const row of rows) {
     const value = row.answers?.orcamento;
     if (typeof value !== 'string' || !value) continue;
-    if (value !== 'Outro') {
-      const short = BUDGETS.find((b) => b.label === value)?.short ?? value;
-      current.set(short, (current.get(short) ?? 0) + 1);
-      continue;
-    }
-    const range = oldRange(String(row.answers?.orcamento_extra ?? ''));
-    if (range) {
-      const entry = old.get(range.label) ?? { n: 0, from: range.from };
-      old.set(range.label, { ...entry, n: entry.n + 1 });
-    } else {
-      current.set('Outro valor', (current.get('Outro valor') ?? 0) + 1);
-    }
+    const short = value === 'Outro' ? 'Outro valor' : BUDGETS.find((b) => b.label === value)?.short ?? 'Outro valor';
+    counts.set(short, (counts.get(short) ?? 0) + 1);
   }
-  return {
-    current: [...current].map(([label, n]) => ({ label, n })),
-    old: [...old].sort((a, b) => a[1].from - b[1].from).map(([label, { n }]) => ({ label, n })),
-  };
+  return [...counts].map(([label, n]) => ({ label, n }));
 }
 
 const age = (row: ProfileRow) => {
@@ -204,9 +179,15 @@ function Columns({ bars, caption }: { bars: Bar[]; caption: string }) {
   );
 }
 
-function Panel({ title, note, children, wide }: { title: string; note?: string; children: React.ReactNode; wide?: boolean }) {
+function Panel({ title, note, children, wide, hue }: {
+  title: string;
+  note?: string;
+  children: React.ReactNode;
+  wide?: boolean;
+  hue: keyof typeof HUES;
+}) {
   return (
-    <section className={`panel chart${wide ? ' chart-wide' : ''}`}>
+    <section className={`panel chart${wide ? ' chart-wide' : ''}`} style={{ '--bar': HUES[hue] } as React.CSSProperties}>
       <h2>{title}</h2>
       {note && <p className="muted small">{note}</p>}
       {children}
@@ -241,9 +222,7 @@ export default function Profile() {
 
     // Personal links only: imported briefings never had one
     const invited = rows.filter((r) => r.invited && inPeriod(r.created_at));
-    const sent = invited.filter((r) => r.sent_at || r.answered_at);
-    const replied = invited.filter((r) => r.answered_at);
-    const waits = replied
+    const waits = invited
       .filter((r) => r.sent_at && r.answered_at)
       .map((r) => (new Date(r.answered_at!).getTime() - new Date(r.sent_at!).getTime()) / DAY)
       .filter((d) => d >= 0);
@@ -269,7 +248,6 @@ export default function Profile() {
       estilo: tally(estilos.map((r) => list(r.answers?.estilo)), optionsOf('estilo')).filter((b) => b.label !== 'Outro'),
       estilosTotal: estilos.length,
       habits: HABITS.map((h) => ({ ...h, ...habit(answered, h.key) })),
-      funnel: { created: invited.length, sent: sent.length, replied: replied.length },
       medianWait: median(waits),
     };
   }, [rows, months]);
@@ -330,6 +308,7 @@ export default function Profile() {
           <div className="charts">
             <Panel
               wide
+              hue="blue"
               title="Briefings respondidos"
               note={months ? 'Por mês.' : 'Por ano. Inclui os 45 do formulário antigo do Google.'}
             >
@@ -337,31 +316,26 @@ export default function Profile() {
             </Panel>
 
             <Panel
+              hue="orange"
               title="Faixa etária"
               note={`Idade de quem respondeu, ${data.ages.length} de ${data.total} informaram.`}
             >
               <Bars bars={data.agesBars} total={data.ages.length} caption="Faixa etária" />
             </Panel>
 
-            <Panel title="Quando querem começar a obra" note={`${data.starts.length} responderam em meses.`}>
+            <Panel hue="blue" title="Quando querem começar a obra" note={`${data.starts.length} responderam em meses.`}>
               <Bars bars={data.startBars} total={data.starts.length} caption="Início da obra" />
             </Panel>
 
             <Panel
+              hue="orange"
               title="Investimento"
-              note="As faixas do formulário antigo eram diferentes das de hoje, então aparecem separadas."
+              note="Os briefings do formulário antigo foram encaixados na faixa atual mais próxima."
             >
-              <h3 className="chart-sub">Formulário atual</h3>
-              <Bars bars={data.budgets.current} total={data.budgetTotal} caption="Investimento, faixas atuais" />
-              {data.budgets.old.length > 0 && (
-                <>
-                  <h3 className="chart-sub">Formulário antigo</h3>
-                  <Bars bars={data.budgets.old} total={data.budgetTotal} caption="Investimento, faixas antigas" />
-                </>
-              )}
+              <Bars bars={data.budgets} total={data.budgetTotal} caption="Investimento" />
             </Panel>
 
-            <Panel title="Hábitos" note="Entre quem respondeu cada pergunta.">
+            <Panel hue="blue" title="Hábitos" note="Entre quem respondeu cada pergunta.">
               <ul className="habits">
                 {data.habits.map((h) => (
                   <li key={h.key} title={`${h.yes} de ${h.total}`}>
@@ -372,40 +346,30 @@ export default function Profile() {
               </ul>
             </Panel>
 
-            <Panel title="Tons de cor preferidos" note="Cada pessoa pode escolher mais de um.">
+            <Panel hue="orange" title="Tons de cor preferidos" note="Cada pessoa pode escolher mais de um.">
               <Bars bars={data.tom} total={data.total} caption="Tons de cor" />
             </Panel>
 
-            <Panel title="Materiais preferidos" note="Os 7 mais escolhidos.">
+            <Panel hue="blue" title="Materiais preferidos" note="Os 7 mais escolhidos.">
               <Bars bars={data.materiais} total={data.total} caption="Materiais" />
             </Panel>
 
-            <Panel title="Setor da casa favorito">
+            <Panel hue="orange" title="Setor da casa favorito">
               <Bars bars={data.setor} total={data.total} caption="Setor favorito" />
             </Panel>
 
-            <Panel title="Ambiente preferido">
+            <Panel hue="blue" title="Ambiente preferido">
               <Bars bars={data.ambiente} total={data.total} caption="Ambiente" />
             </Panel>
 
             <Panel
+              hue="orange"
               title="Estilos"
               note={`${data.estilosTotal} ${data.estilosTotal === 1 ? 'briefing' : 'briefings'}. No formulário antigo o estilo era texto livre: só contam os que citaram um estilo da lista.`}
             >
               <Bars bars={data.estilo} total={data.estilosTotal} caption="Estilos" />
             </Panel>
 
-            <Panel title="Links pessoais" note="Briefings criados no admin, do link criado à resposta.">
-              <Bars
-                bars={[
-                  { label: 'Criados', n: data.funnel.created },
-                  { label: 'Enviados', n: data.funnel.sent },
-                  { label: 'Respondidos', n: data.funnel.replied },
-                ]}
-                total={data.funnel.created}
-                caption="Links pessoais"
-              />
-            </Panel>
           </div>
         </>
       )}
