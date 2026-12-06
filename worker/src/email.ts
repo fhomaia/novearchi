@@ -1,5 +1,6 @@
 import { chapters, type Answers, type Question } from '../../src/briefing/questions';
 import { formatAnswer } from '../../src/briefing/answers';
+import { whatsappLink } from '../../src/briefing/contact';
 
 // Served by the site (public/email/logo.png): email clients only show images from a URL
 const LOGO_URL = 'https://www.9arquitetura.com.br/email/logo.png';
@@ -29,11 +30,10 @@ const startLabel = (answers: Answers): string => {
   return v === 0 ? 'Imediato' : `Daqui a ${answer(answers, 'inicio')}`;
 };
 
-/** wa.me link for a Brazilian phone typed in any format, or null when it doesn't look like one */
-export function whatsappLink(phone: string): string | null {
-  let digits = phone.replace(/\D/g, '').replace(/^0+/, '');
-  if (digits.length === 10 || digits.length === 11) digits = `55${digits}`;
-  return digits.length >= 12 && digits.length <= 13 ? `https://wa.me/${digits}` : null;
+/** Name of the briefing PDF, e.g. briefing-maria-silva-2026-12-06.pdf (date in Brasília) */
+export function briefingFilename(nome: string, submittedAt: Date): string {
+  const day = submittedAt.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  return `briefing-${slug(nome)}-${day}.pdf`;
 }
 
 export interface EmailParts {
@@ -85,7 +85,7 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
     + `">${label}</a>`;
   const buttons = [
     whatsapp && button(whatsapp, 'Chamar no WhatsApp', true),
-    button(`mailto:${email}`, 'Responder por e-mail', !whatsapp),
+    email && button(`mailto:${email}`, 'Responder por e-mail', !whatsapp),
   ].filter(Boolean) as string[];
 
   const contactCell = ([label, value]: [string, string]) =>
@@ -147,7 +147,7 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
   </td></tr>
 </table>
 <p style="margin:20px 0 0;font-family:${FONT};font-size:12px;line-height:1.6;color:${MUTED};text-align:center">
-  Enviado automaticamente pelo formulário de briefing em 9arquitetura.com.br<br>Responder este e-mail escreve direto para o cliente.
+  Enviado automaticamente pelo formulário de briefing em 9arquitetura.com.br${email ? '<br>Responder este e-mail escreve direto para o cliente.' : ''}
 </p>
 </td></tr>
 </table>
@@ -165,7 +165,7 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
     ...(desejos ? ['', 'O que mais deseja:', desejos] : []),
     '',
     `Todas as ${answered} respostas estão no PDF em anexo (${filename}).`,
-    'Responder este e-mail escreve direto para o cliente.',
+    ...(email ? ['Responder este e-mail escreve direto para o cliente.'] : []),
   ].join('\n');
 
   return { subject: `Novo briefing: ${nome}`, text, html };
@@ -173,4 +173,16 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function slug(text: string): string {
+  return (
+    text
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 60) || 'cliente'
+  );
 }

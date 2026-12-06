@@ -63,6 +63,9 @@ export async function briefingPdf(answers: Answers, submittedAt: Date): Promise<
     10,
     MUTED,
   );
+  // Contact is not among the questions (the office registers it with the link)
+  const contact = [answers.telefone, answers.email].map((v) => String(v ?? '').trim()).filter(Boolean);
+  if (contact.length) write(contact.join('  ·  '), regular, 10, INK);
   y -= 18;
 
   const firstName = nome.split(/\s+/)[0] ?? '';

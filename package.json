@@ -6,6 +6,8 @@
   "name": "novearchi",
   "scripts": {
     "dev": "vite",
+    "dev:admin": "vite --config admin/vite.config.ts",
+    "build:admin": "tsc -b && vite build --config admin/vite.config.ts",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",

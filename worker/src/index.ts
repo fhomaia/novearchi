@@ -1,7 +1,8 @@
 import { chapters, type AnswerValue, type Answers, type Person } from '../../src/briefing/questions';
 import { pendingQuestions } from '../../src/briefing/answers';
 import { briefingPdf } from './pdf';
-import { briefingEmail } from './email';
+import { briefingEmail, briefingFilename } from './email';
+import { handleAdmin } from './admin';
 
 // Generous for 70 questions with long texts; anything bigger is not a real briefing
 const MAX_BODY_BYTES = 200_000;
@@ -16,80 +17,125 @@ const KNOWN_KEYS = new Set(
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
-    const origin = request.headers.get('Origin') ?? '';
-    const allowed = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim());
-    const cors: Record<string, string> = allowed.includes(origin)
-      ? {
-          'Access-Control-Allow-Origin': origin,
-          'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type',
-          'Access-Control-Max-Age': '86400',
-          Vary: 'Origin',
-        }
-      : {};
-    const json = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...cors } });
-
-    if (url.pathname !== '/api/briefing') return json({ error: 'not_found' }, 404);
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
-    if (!allowed.includes(origin)) return json({ error: 'forbidden_origin' }, 403);
-
-    const raw = await request.text();
-    if (raw.length > MAX_BODY_BYTES) return json({ error: 'too_large' }, 413);
-    let body: { answers?: unknown; turnstileToken?: unknown };
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      return json({ error: 'invalid_json' }, 400);
+    if (url.pathname === '/api/briefing' || url.pathname === '/api/briefing/invite') {
+      return handleBriefing(request, env, url);
     }
-
-    const human = await verifyTurnstile(
-      String(body.turnstileToken ?? ''),
-      env.TURNSTILE_SECRET,
-      request.headers.get('CF-Connecting-IP'),
-    );
-    if (!human) return json({ error: 'turnstile_failed' }, 403);
-
-    const answers = cleanAnswers(body.answers);
-    if (!answers) return json({ error: 'invalid_answers' }, 400);
-    // Same rules as the page, so a tampered request cannot skip required questions
-    const pending = pendingQuestions(answers);
-    if (pending.length > 0) return json({ error: 'missing_answers', fields: pending.map((q) => q.id) }, 422);
-
-    const id = crypto.randomUUID();
-    const submittedAt = new Date();
-    await env.DB.prepare(
-      `INSERT INTO briefings (id, created_at, nome, email, telefone, answers)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-    )
-      .bind(
-        id,
-        submittedAt.toISOString(),
-        String(answers.nome),
-        String(answers.email).trim(),
-        String(answers.telefone),
-        JSON.stringify(answers),
-      )
-      .run();
-
-    // The briefing is saved from here on: an email failure is recorded, not shown to the client,
-    // who would otherwise send it again and create a duplicate.
-    let emailError: string | null = null;
-    try {
-      const pdf = await briefingPdf(answers, submittedAt);
-      await sendEmail(env, answers, pdf, submittedAt);
-    } catch (e) {
-      emailError = e instanceof Error ? e.message : String(e);
-      console.error('briefing email failed', { id, emailError });
+    if (url.pathname.startsWith('/api/admin/')) {
+      return handleAdmin(request, env, url.pathname.slice('/api/admin'.length));
     }
-    await env.DB.prepare('UPDATE briefings SET email_status = ?1, email_error = ?2 WHERE id = ?3')
-      .bind(emailError ? 'failed' : 'sent', emailError, id)
-      .run();
-
-    return json({ ok: true, id });
+    // The office area's pages; on any other host (workers.dev) there is nothing else to see
+    if (url.hostname === env.ADMIN_HOST) return env.ASSETS.fetch(request);
+    return new Response('Not found', { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
+
+/**
+ * The public /briefing form on www.9arquitetura.com.br. It only opens through a personal link
+ * (?c=<token>) made in the admin area: GET /api/briefing/invite checks the link and prefills the
+ * contact, POST /api/briefing stores the answers on that same row.
+ */
+async function handleBriefing(request: Request, env: Env, url: URL): Promise<Response> {
+  const origin = request.headers.get('Origin') ?? '';
+  const allowed = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim());
+  const cors: Record<string, string> = allowed.includes(origin)
+    ? {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '86400',
+        Vary: 'Origin',
+      }
+    : {};
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...cors } });
+
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (!allowed.includes(origin)) return json({ error: 'forbidden_origin' }, 403);
+
+  if (url.pathname === '/api/briefing/invite') {
+    if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+    const invite = await findInvite(env, url.searchParams.get('c'));
+    if (!invite) return json({ error: 'invalid_invite' }, 404);
+    return json({
+      nome: invite.nome,
+      email: invite.email,
+      telefone: invite.telefone,
+      answered: invite.answered_at !== null,
+    });
+  }
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+
+  const raw = await request.text();
+  if (raw.length > MAX_BODY_BYTES) return json({ error: 'too_large' }, 413);
+  let body: { answers?: unknown; turnstileToken?: unknown; invite?: unknown };
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return json({ error: 'invalid_json' }, 400);
+  }
+
+  const human = await verifyTurnstile(
+    String(body.turnstileToken ?? ''),
+    env.TURNSTILE_SECRET,
+    request.headers.get('CF-Connecting-IP'),
+  );
+  if (!human) return json({ error: 'turnstile_failed' }, 403);
+
+
+  const invite = await findInvite(env, typeof body.invite === 'string' ? body.invite : null);
+  if (!invite) return json({ error: 'invalid_invite' }, 404);
+  if (invite.answered_at) return json({ error: 'already_answered' }, 409);
+
+  const cleaned = cleanAnswers(body.answers);
+  if (!cleaned) return json({ error: 'invalid_answers' }, 400);
+  // The contact is the one the office registered with the link (the form doesn't ask for it)
+  const answers: Answers = { ...cleaned, nome: invite.nome, telefone: invite.telefone, email: invite.email };
+  // Same rules as the page, so a tampered request cannot skip required questions
+  const pending = pendingQuestions(answers);
+  if (pending.length > 0) return json({ error: 'missing_answers', fields: pending.map((q) => q.id) }, 422);
+
+  const id = invite.id;
+  const submittedAt = new Date();
+  // `answers IS NULL` keeps a double submit (two tabs) from overwriting the first one
+  const saved = await env.DB.prepare(
+    'UPDATE briefings SET answers = ?1, answered_at = ?2 WHERE id = ?3 AND answers IS NULL',
+  )
+    .bind(JSON.stringify(answers), submittedAt.toISOString(), id)
+    .run();
+  if (!saved.meta.changes) return json({ error: 'already_answered' }, 409);
+
+  // The briefing is saved from here on: an email failure is recorded, not shown to the client,
+  // who would otherwise send it again and create a duplicate.
+  let emailError: string | null = null;
+  try {
+    const pdf = await briefingPdf(answers, submittedAt);
+    await sendEmail(env, answers, pdf, submittedAt);
+  } catch (e) {
+    emailError = e instanceof Error ? e.message : String(e);
+    console.error('briefing email failed', { id, emailError });
+  }
+  await env.DB.prepare('UPDATE briefings SET email_status = ?1, email_error = ?2 WHERE id = ?3')
+    .bind(emailError ? 'failed' : 'sent', emailError, id)
+    .run();
+
+  return json({ ok: true, id });
+}
+
+interface Invite {
+  id: string;
+  nome: string;
+  email: string;
+  telefone: string;
+  answered_at: string | null;
+}
+
+async function findInvite(env: Env, token: string | null): Promise<Invite | null> {
+  // Tokens are 32 url-safe characters (see newToken in admin.ts)
+  if (!token || !/^[A-Za-z0-9_-]{32}$/.test(token)) return null;
+  return env.DB.prepare('SELECT id, nome, email, telefone, answered_at FROM briefings WHERE token = ?1')
+    .bind(token)
+    .first<Invite>();
+}
 
 async function verifyTurnstile(token: string, secret: string, ip: string | null): Promise<boolean> {
   if (!token || !secret) return false;
@@ -137,8 +183,7 @@ function cleanAnswers(input: unknown): Answers | null {
 async function sendEmail(env: Env, answers: Answers, pdf: Uint8Array, submittedAt: Date): Promise<void> {
   const nome = String(answers.nome).trim();
   const email = String(answers.email).trim();
-  const day = submittedAt.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
-  const filename = `briefing-${slug(nome)}-${day}.pdf`;
+  const filename = briefingFilename(nome, submittedAt);
   const { subject, text, html } = briefingEmail(answers, submittedAt, filename);
 
   if (!env.RESEND_API_KEY) {
@@ -153,8 +198,8 @@ async function sendEmail(env: Env, answers: Answers, pdf: Uint8Array, submittedA
     body: JSON.stringify({
       from: env.MAIL_FROM,
       to: [env.MAIL_TO],
-      // Answering the email writes straight to the client
-      reply_to: email,
+      // Answering the email writes straight to the client (when the office has their email)
+      ...(email ? { reply_to: email } : {}),
       subject,
       text,
       html,
@@ -162,18 +207,6 @@ async function sendEmail(env: Env, answers: Answers, pdf: Uint8Array, submittedA
     }),
   });
   if (!response.ok) throw new Error(`Resend ${response.status}: ${(await response.text()).slice(0, 500)}`);
-}
-
-function slug(text: string): string {
-  return (
-    text
-      .normalize('NFD')
-      .replace(/[̀-ͯ]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 60) || 'cliente'
-  );
 }
 
 function base64(bytes: Uint8Array): string {

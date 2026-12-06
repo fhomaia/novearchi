@@ -1111,3 +1111,10 @@
   padding-block: 14px calc(14px + env(safe-area-inset-bottom));
   background: var(--b-cream);
 }
+
+/* "Olá, Maria!" above the welcome title, from the personal link */
+.briefing-hello {
+  color: var(--b-orange-text);
+  font-weight: 600;
+  margin-bottom: -8px;
+}
