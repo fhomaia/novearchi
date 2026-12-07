@@ -342,6 +342,8 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
 .picker-box { border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .picker-summary { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px 10px; font-size: 14px; }
 .picker-box .picker { padding: 0 14px 14px; }
+.picker-copy { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 10px; }
+.picker-copy .select { height: 40px; width: 100%; }
 .picker { display: flex; flex-direction: column; gap: 10px; }
 .picker-hint { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .link-button { border: 0; background: none; padding: 0; color: var(--orange); font-weight: 500; font-size: 12px; cursor: pointer; }

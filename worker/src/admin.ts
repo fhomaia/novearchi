@@ -109,11 +109,15 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
   if (path === '/briefings' && request.method === 'GET') {
     const { results } = await env.DB.prepare(
       `SELECT id, token, created_at, sent_at, answered_at, seen_at, nome, email, telefone, answers,
-              email_status, updated_at
+              email_status, updated_at, hidden
        FROM briefings ORDER BY COALESCE(answered_at, created_at) DESC`,
     ).all<BriefingRow>();
     return json({
-      briefings: results.map(({ answers, ...row }) => ({ ...row, ...summary(parseAnswers(answers)) })),
+      briefings: results.map(({ answers, hidden, ...row }) => ({
+        ...row,
+        ...summary(parseAnswers(answers)),
+        hidden: parseHidden(hidden) ?? [],
+      })),
     });
   }
 

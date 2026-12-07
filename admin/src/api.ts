@@ -17,13 +17,13 @@ export interface BriefingItem {
   orcamento_extra: AnswerValue | null;
   inicio: AnswerValue | null;
   estilo: AnswerValue | null;
+  /** Question ids the office chose not to ask */
+  hidden: string[];
 }
 
 export interface Briefing extends Omit<BriefingItem, 'orcamento' | 'orcamento_extra' | 'inicio' | 'estilo'> {
   answers: Answers | null;
   notes: string;
-  /** Question ids the office chose not to ask */
-  hidden: string[];
 }
 
 /** One briefing as the profile charts see it: dates and the answers they count, no contact */

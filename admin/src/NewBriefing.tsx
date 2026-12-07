@@ -4,7 +4,7 @@ import { api } from './api';
 import { useSession } from './session';
 import { Icon } from './icons';
 import QuestionPicker from './QuestionPicker';
-import { minutesOf, questionsSummary } from './questions';
+import { minutesOf, questionsCount, questionsSummary } from './questions';
 import { inviteMessage, whatsappInvite } from './status';
 import { whatsappLink } from '../../src/briefing/contact';
 
@@ -16,12 +16,20 @@ const CHANNELS: { id: Channel; label: string; icon: 'phone' | 'mail'; needs: str
 
 /** Registers a client and opens the new briefing, where the personal link is ready to send */
 export default function NewBriefing({ onClose }: { onClose: () => void }) {
-  const { refresh } = useSession();
+  const { refresh, briefings } = useSession();
   const navigate = useNavigate();
   const [nome, setNome] = useState('');
   const [telefone, setTelefone] = useState('');
   const [email, setEmail] = useState('');
   const [hidden, setHidden] = useState<string[]>([]);
+  // Briefing whose questions were copied; cleared once the questions are changed by hand
+  const [source, setSource] = useState('');
+  // Only briefings made here can have a custom set of questions (imported ones asked them all)
+  const sources = briefings.filter((b) => b.token);
+  const copyFrom = (id: string) => {
+    setSource(id);
+    setHidden(sources.find((b) => b.id === id)?.hidden ?? []);
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
@@ -113,7 +121,26 @@ export default function NewBriefing({ onClose }: { onClose: () => void }) {
             <strong>Perguntas</strong>
             <span className="muted small">{questionsSummary(hidden)}</span>
           </div>
-          <QuestionPicker hidden={hidden} onChange={setHidden} />
+          {sources.length > 0 && (
+            <label className="picker-copy">
+              <span className="muted small">Copiar as perguntas de</span>
+              <select className="select" value={source} onChange={(e) => copyFrom(e.target.value)}>
+                <option value="">Nenhum briefing</option>
+                {sources.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.nome} · {questionsCount(b.hidden)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <QuestionPicker
+            hidden={hidden}
+            onChange={(next) => {
+              setHidden(next);
+              setSource('');
+            }}
+          />
         </div>
         {error && <p className="error small">{error}</p>}
         <div className="send-by" role="radiogroup" aria-label="Enviar o link por">
