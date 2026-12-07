@@ -31,8 +31,9 @@ export default function Login() {
             <h1>Bem-vindo(a)!</h1>
             <p>Entre com a sua conta Google da equipe.</p>
           </div>
-          {/* A full page load, not a client-side route: Access must see the request */}
-          <a href="/" className="btn btn-google">
+          {/* A full page load into /api/*, the part Access guards: it sends the person through
+              Google, and the Worker then redirects to the home page */}
+          <a href="/api/admin/login" className="btn btn-google">
             <GoogleMark />
             Entrar com Google
           </a>

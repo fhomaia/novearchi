@@ -95,6 +95,12 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     if (!allowed.includes(request.headers.get('Origin') ?? '')) return json({ error: 'forbidden_origin' }, 403);
   }
 
+  // The login button lands here: Access guards /api/*, so reaching this means the Google sign-in is
+  // done and the session cookie is set; go on to the home page
+  if (path === '/login' && request.method === 'GET') {
+    return new Response(null, { status: 302, headers: { Location: '/', 'Cache-Control': 'no-store' } });
+  }
+
   if (path === '/me' && request.method === 'GET') {
     // In production the name comes from Google through Access (see accessName in the admin app)
     return json({ email, name: env.DEV_ADMIN_EMAIL ? env.DEV_ADMIN_NAME ?? null : null });
