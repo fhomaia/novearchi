@@ -244,6 +244,9 @@ function StagePanel({ project, stage, onSave }: {
   const [missing, setMissing] = useState<string[]>([]);
   const changed = JSON.stringify(draft) !== baseline;
   // With steps (Proposta: booking, then the proposal), it opens on the first one not done yet
+  // The email being written for a file of this stage: it takes the whole panel while open
+  const [composing, setComposing] = useState<{ file: FileRef; send: NonNullable<StageField['send']> } | null>(null);
+  const [sentNote, setSentNote] = useState<string | null>(null);
   const [step, setStep] = useState(() =>
     stage.steps && stage.fields.some((f) => f.agenda && stage.steps![0].fields.includes(f.id) && project.dados[stage.id]?.[f.id])
       ? 1
@@ -311,6 +314,23 @@ function StagePanel({ project, stage, onSave }: {
     ? stage.fields.filter((f) => f.type === 'datetime' && f.agenda && !steps[step].fields.includes(f.id))
     : [];
 
+  if (composing) {
+    return (
+      <div className="stage-panel">
+        <EmailComposer
+          project={project}
+          file={composing.file}
+          send={composing.send}
+          onClose={() => setComposing(null)}
+          onSent={(note) => {
+            setComposing(null);
+            setSentNote(note);
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <form className="stage-panel" onSubmit={submit}>
       {steps && (
@@ -359,7 +379,17 @@ function StagePanel({ project, stage, onSave }: {
         {shownFields.map((f) =>
           // Guests show inside their appointment
           f.type === 'guests' ? null : f.type === 'file' ? (
-            <FileField key={f.id} project={project} stage={stage} field={f} />
+            <FileField
+              key={f.id}
+              project={project}
+              stage={stage}
+              field={f}
+              sentNote={sentNote}
+              onCompose={(file) => {
+                setSentNote(null);
+                if (f.send) setComposing({ file, send: f.send });
+              }}
+            />
           ) : (
             f.type === 'datetime' ? (
               <div key={f.id} className="appointment-block">
@@ -561,7 +591,15 @@ function ProjectForm({ project, onSave }: { project: Project; onSave: (c: Projec
 const MAX_FILE_MB = 25;
 
 /** A file field: shows the attached file, and uploads or removes it right away (no Salvar needed) */
-function FileField({ project, stage, field }: { project: Project; stage: Stage; field: StageField }) {
+function FileField({ project, stage, field, sentNote, onCompose }: {
+  project: Project;
+  stage: Stage;
+  field: StageField;
+  /** Said under the send buttons after the email went */
+  sentNote: string | null;
+  /** Opens the email editor in place of the stage's content */
+  onCompose: (file: FileRef) => void;
+}) {
   const { patchProject } = useSession();
   const value = project.dados[stage.id]?.[field.id];
   const file = isFileRef(value) ? value : null;
@@ -687,21 +725,22 @@ function FileField({ project, stage, field }: { project: Project; stage: Stage; 
         </label>
       )}
       {error && <span className="error small">{error}</span>}
-      {field.send && <SendFile project={project} file={file} send={field.send} />}
+      {field.send && <SendFile project={project} file={file} send={field.send} sentNote={sentNote} onCompose={onCompose} />}
     </div>
   );
 }
 
 /** Sends the attached file to the client by email (attached) or WhatsApp (secret link in the message) */
-function SendFile({ project, file, send }: {
+function SendFile({ project, file, send, sentNote, onCompose }: {
   project: Project;
   /** Null until a file is attached: the buttons show, waiting for it */
   file: FileRef | null;
   send: NonNullable<StageField['send']>;
+  sentNote: string | null;
+  onCompose: (file: FileRef) => void;
 }) {
   const { patchProject } = useSession();
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState<'email' | 'whatsapp' | null>(null);
+  const [busy, setBusy] = useState<'whatsapp' | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const hasPhone = !!whatsappLink(project.telefone);
@@ -736,34 +775,9 @@ function SendFile({ project, file, send }: {
     }
   };
 
-  const byEmail = async (text: EmailText) => {
-    if (!file) return;
-    setBusy('email');
-    setError(null);
-    try {
-      const { project: saved } = await sendProjectFile(project.id, file.id, 'email', text);
-      patchProject(project.id, saved);
-      setConfirm(false);
-      setDone(`Enviado para ${project.email}. "Enviada em" ficou com a data de hoje.`);
-    } catch {
-      setError('O e-mail não foi enviado. Tente de novo.');
-    } finally {
-      setBusy(null);
-    }
-  };
-
   return (
     <div className="file-send">
-      {confirm && file ? (
-        <EmailComposer
-          project={project}
-          file={file}
-          sending={busy === 'email'}
-          onCancel={() => setConfirm(false)}
-          onSend={byEmail}
-        />
-      ) : (
-        <div className="file-send-buttons">
+      <div className="file-send-buttons">
           <span className="file-field-label">Enviar ao cliente</span>
           <button
             type="button"
@@ -772,7 +786,7 @@ function SendFile({ project, file, send }: {
             title={hasEmail ? undefined : 'Coloque o e-mail do cliente em "Mais sobre o projeto"'}
             onClick={() => {
               setDone(null);
-              setConfirm(true);
+              if (file) onCompose(file);
             }}
           >
             <Icon name="mail" size={14} />
@@ -788,8 +802,7 @@ function SendFile({ project, file, send }: {
             <Icon name="phone" size={14} />
             {busy === 'whatsapp' ? 'Abrindo…' : 'WhatsApp'}
           </button>
-        </div>
-      )}
+      </div>
       {missing.length > 0 && <span className="small muted">Para enviar, {missing.join(' e ')}.</span>}
       {file && missing.length === 0 && (!hasEmail || !hasPhone) && (
         <span className="small muted">
@@ -797,7 +810,7 @@ function SendFile({ project, file, send }: {
           "Mais sobre o projeto".
         </span>
       )}
-      {done && <span className="small file-send-done">{done}</span>}
+      {(done ?? sentNote) && <span className="small file-send-done">{done ?? sentNote}</span>}
       {error && <span className="error small">{error}</span>}
     </div>
   );
@@ -807,13 +820,17 @@ function SendFile({ project, file, send }: {
  * The proposal email before it goes: subject, greeting and message to rewrite (starting from the
  * standard wording), and a preview of exactly what the client gets
  */
-function EmailComposer({ project, file, sending, onCancel, onSend }: {
+function EmailComposer({ project, file, send, onClose, onSent }: {
   project: Project;
   file: FileRef;
-  sending: boolean;
-  onCancel: () => void;
-  onSend: (text: EmailText) => void;
+  send: NonNullable<StageField['send']>;
+  onClose: () => void;
+  /** After it went, with what to say under the send buttons */
+  onSent: (note: string) => void;
 }) {
+  const { patchProject } = useSession();
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState(false);
   const [text, setText] = useState<EmailText | null>(null);
   const [tab, setTab] = useState<'escrever' | 'previa'>('escrever');
   const [preview, setPreview] = useState<{ subject: string; html: string; attachment: string } | null>(null);
@@ -839,14 +856,52 @@ function EmailComposer({ project, file, sending, onCancel, onSend }: {
     return () => clearTimeout(timer);
   }, [text, tab, project.id, file.id]);
 
-  if (failed) return <span className="error small">Não foi possível montar o e-mail. Tente de novo.</span>;
-  if (!text) return <span className="small muted">Preparando o e-mail…</span>;
+  const sendNow = async () => {
+    if (!text) return;
+    setSending(true);
+    setSendError(false);
+    try {
+      const { project: saved } = await sendProjectFile(project.id, file.id, 'email', text);
+      patchProject(project.id, saved);
+      onSent(`Enviado para ${project.email}. "Enviada em" ficou com a data de hoje.`);
+    } catch {
+      setSendError(true);
+      setSending(false);
+    }
+  };
+
   const set = (key: keyof EmailText, value: string) => setText((t) => t && { ...t, [key]: value });
+  const head = (
+    <div className="composer-top">
+      <button type="button" className="link-btn composer-back" onClick={onClose}>
+        <Icon name="back" size={14} />
+        Voltar
+      </button>
+      <span>
+        <h3 className="composer-title">Enviar {send.what} por e-mail</h3>
+        <span className="small muted">
+          Para <strong>{project.email}</strong> · anexo {file.name}
+        </span>
+      </span>
+    </div>
+  );
+  if (failed || !text) {
+    return (
+      <div className="composer">
+        {head}
+        {failed ? (
+          <span className="error small">Não foi possível montar o e-mail. Tente de novo.</span>
+        ) : (
+          <span className="small muted">Preparando o e-mail…</span>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="composer">
+      {head}
       <div className="composer-head">
-        <span className="file-field-label">E-mail para {project.email}</span>
         <div className="segmented" role="tablist" aria-label="E-mail">
           <button type="button" role="tab" aria-selected={tab === 'escrever'} aria-pressed={tab === 'escrever'} onClick={() => setTab('escrever')}>
             Escrever
@@ -880,18 +935,18 @@ function EmailComposer({ project, file, sending, onCancel, onSend }: {
               <span className="small">
                 <strong>Assunto:</strong> {preview.subject}
               </span>
-              <span className="small muted">Anexo: {preview.attachment}</span>
               <iframe title="Prévia do e-mail" sandbox="" srcDoc={preview.html} className="composer-frame" />
             </>
           )}
         </div>
       )}
 
+      {sendError && <span className="error small">O e-mail não foi enviado. Tente de novo.</span>}
       <div className="composer-actions">
-        <button type="button" className="btn btn-outline btn-compact" onClick={onCancel}>
+        <button type="button" className="btn btn-outline btn-compact" onClick={onClose}>
           Cancelar
         </button>
-        <button type="button" className="btn btn-orange btn-compact" disabled={sending} onClick={() => onSend(text)}>
+        <button type="button" className="btn btn-orange btn-compact" disabled={sending} onClick={sendNow}>
           <Icon name="send" size={14} />
           {sending ? 'Enviando…' : 'Enviar e-mail'}
         </button>
