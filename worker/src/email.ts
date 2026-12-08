@@ -1,6 +1,5 @@
 import { chapters, type Answers, type Question } from '../../src/briefing/questions';
 import { formatAnswer } from '../../src/briefing/answers';
-import { whatsappLink } from '../../src/briefing/contact';
 
 // Served by the site (public/email/logo.png): email clients only show images from a URL
 const LOGO_URL = 'https://www.9arquitetura.com.br/email/logo.png';
@@ -42,8 +41,8 @@ export interface EmailParts {
   html: string;
 }
 
-/** The office notification: contact, a summary of the project and a note about the PDF */
-export function briefingEmail(answers: Answers, submittedAt: Date, filename: string): EmailParts {
+/** The office notification: contact, a summary of the project, the briefing's page in the admin and the PDF */
+export function briefingEmail(answers: Answers, submittedAt: Date, filename: string, page: string): EmailParts {
   const nome = String(answers.nome ?? '').trim();
   const email = String(answers.email ?? '').trim();
   const telefone = String(answers.telefone ?? '').trim();
@@ -53,7 +52,6 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
     timeStyle: 'short',
   });
   const answered = [...QUESTIONS.values()].filter((q) => formatAnswer(q, answers)).length;
-  const whatsapp = whatsappLink(telefone);
   const desejos = answer(answers, 'desejos');
 
   const contact: [string, string][] = [
@@ -83,10 +81,7 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
       ? `background:${BLUE};color:#ffffff;border:2px solid ${BLUE}`
       : `background:#ffffff;color:${BLUE};border:2px solid ${BLUE}`)
     + `">${label}</a>`;
-  const buttons = [
-    whatsapp && button(whatsapp, 'Chamar no WhatsApp', true),
-    email && button(`mailto:${email}`, 'Responder por e-mail', !whatsapp),
-  ].filter(Boolean) as string[];
+  const buttons = [button(page, 'Ver briefing na plataforma', true)];
 
   const contactCell = ([label, value]: [string, string]) =>
     `<td width="50%" valign="top" style="padding:8px 10px">`
@@ -159,7 +154,8 @@ export function briefingEmail(answers: Answers, submittedAt: Date, filename: str
     `Enviado em ${sentAt}`,
     '',
     ...contact.map(([label, value]) => `${label}: ${value || '—'}`),
-    ...(whatsapp ? [`WhatsApp: ${whatsapp}`] : []),
+    '',
+    `Ver briefing na plataforma: ${page}`,
     '',
     ...summary.map(([label, value]) => `${label}: ${value}`),
     ...(desejos ? ['', 'O que mais deseja:', desejos] : []),

@@ -20,6 +20,8 @@ export interface BriefingItem {
   estilo: AnswerValue | null;
   /** Question ids the office chose not to ask */
   hidden: string[];
+  /** The project it was sent from (Levantamento), if any */
+  project_id: string | null;
 }
 
 export interface Briefing extends Omit<BriefingItem, 'orcamento' | 'orcamento_extra' | 'inicio' | 'estilo'> {
@@ -240,7 +242,14 @@ export const api = {
   saveName: (name: string) => request<{ ok: true }>('/me/name', { method: 'PUT', body: JSON.stringify({ name }) }),
   briefings: () => request<{ briefings: BriefingItem[] }>('/briefings').then((r) => r.briefings),
   briefing: (id: string) => request<{ briefing: Briefing }>(`/briefings/${id}`).then((r) => r.briefing),
-  create: (contact: { nome: string; saudacao: string; telefone: string; email: string; hidden: string[] }) =>
+  create: (contact: {
+    nome: string;
+    saudacao: string;
+    telefone: string;
+    email: string;
+    hidden: string[];
+    project_id?: string;
+  }) =>
     request<{ id: string; token: string }>('/briefings', { method: 'POST', body: JSON.stringify(contact) }),
   update: (id: string, changes: BriefingChanges) =>
     request<Saved>(`/briefings/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }),

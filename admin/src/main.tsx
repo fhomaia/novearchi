@@ -6,6 +6,7 @@ import Login from './pages/Login';
 import Home from './pages/Home';
 import Briefings from './pages/Briefings';
 import BriefingDetail from './pages/BriefingDetail';
+import BriefingCompare from './pages/BriefingCompare';
 import Profile from './pages/Profile';
 import Projects from './pages/Projects';
 import ProjectRedirect from './pages/ProjectRedirect';
@@ -20,6 +21,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route element={<Layout />}>
           <Route index element={<Home />} />
           <Route path="briefings" element={<Briefings />} />
+          <Route path="briefings/comparar" element={<BriefingCompare />} />
           <Route path="briefings/:id" element={<BriefingDetail />} />
           <Route path="perfil" element={<Profile />} />
           <Route path="projetos" element={<Projects />} />
