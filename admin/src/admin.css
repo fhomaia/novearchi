@@ -593,7 +593,7 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
 .event-time { font-weight: 600; color: var(--kind); flex: none; }
 .event-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .event-more { font-size: 11px; color: var(--muted); padding-left: 6px; }
-.upcoming { flex: 0 0 300px; overflow-y: auto; }
+.upcoming { flex: 0 0 440px; overflow-y: auto; }
 .upcoming-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .upcoming-item { display: flex; gap: 12px; align-items: center; padding: 10px; border-radius: 12px; background: #fff; border: 1px solid var(--line-soft); border-left: 3px solid var(--kind); text-decoration: none; color: var(--ink); }
 .upcoming-item:hover { border-color: var(--kind); }
@@ -674,7 +674,6 @@ button.event { font: inherit; font-size: 12px; border-top: 0; border-right: 0; b
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .calendar-page .projects-bar { gap: 12px; }
 .calendar-page .projects-bar h1 { margin-right: auto; }
-.upcoming:has(.event-panel) { flex-basis: 400px; }
 .appointment-pending, .unsaved { color: var(--orange-text, #c2410c); font-weight: 600; }
 
 /* Guests of an appointment */
@@ -693,7 +692,6 @@ button.event { font: inherit; font-size: 12px; border-top: 0; border-right: 0; b
 }
 .event-panel textarea { height: auto; padding: 10px 14px; }
 .guest-add .btn { height: 44px; }
-.upcoming:has(.event-panel) { flex-basis: 440px; }
 .event-panel .datetime-inputs { flex-wrap: wrap; }
 .event-panel .datetime-inputs input[type='date'] { flex: 1 1 100%; }
 .event-panel .datetime-inputs input[type='time'] { flex: 1 1 0; }
