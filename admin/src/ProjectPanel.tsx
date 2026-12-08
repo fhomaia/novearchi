@@ -10,6 +10,7 @@ import { useAutosave } from './autosave';
 import InviteBox from './Invite';
 import { refreshInvites } from './invites';
 import ProposalAnswer from './ProposalAnswer';
+import ProjectBriefings from './ProjectBriefings';
 import DateInput from './DateInput';
 import { Icon } from './icons';
 import Notes from './Notes';
@@ -276,7 +277,7 @@ function StagePanel({ project, stage, onSave }: {
   /** The stage's values; `extra`, changes beyond it (the contract's plan: other stages' dates, optional stages) */
   onSave: (values: Record<string, FieldValue>, extra?: ProjectChanges) => Promise<unknown>;
 }) {
-  const { team } = useSession();
+  const { team, briefings } = useSession();
   const initial = (): Draft => {
     const values = project.dados[stage.id] ?? {};
     // Files are not part of the form: they are sent the moment they are picked
@@ -320,9 +321,11 @@ function StagePanel({ project, stage, onSave }: {
   const [composing, setComposing] = useState<{ file: FileRef; send: NonNullable<StageField['send']> } | null>(null);
   const [sentNote, setSentNote] = useState<string | null>(null);
   // With steps, it opens on the first one not done yet (the last one when all are)
+  // Levantamento's briefing part is done once a briefing of the project is answered
+  const briefingAnswered = briefings.some((b) => b.project_id === project.id && b.answered_at);
   const [step, setStep] = useState(() => {
     if (!stage.steps) return 0;
-    const open = stage.steps.findIndex((s) => !project.dados[stage.id]?.[s.doneWhen]);
+    const open = stage.steps.findIndex((s) => !(s.briefing ? briefingAnswered : project.dados[stage.id]?.[s.doneWhen]));
     return open < 0 ? stage.steps.length - 1 : open;
   });
 
@@ -491,7 +494,7 @@ function StagePanel({ project, stage, onSave }: {
   const contractSend = signField?.send;
   const shownFields = steps ? stage.fields.filter((f) => steps[step].fields.includes(f.id)) : stage.fields;
   // Appointments of the other steps, shown read-only above this one's fields
-  const elsewhere = steps
+  const elsewhere = steps && !steps[step].briefing
     ? stage.fields.filter((f) => f.type === 'datetime' && f.agenda && !steps[step].fields.includes(f.id))
     : [];
 
@@ -518,7 +521,7 @@ function StagePanel({ project, stage, onSave }: {
       {steps && (
         <div className="stage-steps" role="tablist" aria-label={`Partes de ${stage.title}`}>
           {steps.map((s, i) => {
-            const done = !!draft[s.doneWhen];
+            const done = s.briefing ? briefingAnswered : !!draft[s.doneWhen];
             return (
               <button
                 key={s.title}
@@ -588,6 +591,16 @@ function StagePanel({ project, stage, onSave }: {
             <NewContract project={project} unsaved={changed} onDone={() => setStep(0)} />
           )}
         </>
+      )}
+      {steps?.[step].briefing && <ProjectBriefings project={project} />}
+      {stage.id === 'levantamento' && !steps?.[step].briefing && project.endereco && (
+        <div className="site-address">
+          <Icon name="pin" size={18} />
+          <span>{project.endereco}</span>
+          <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(project.endereco)}`} target="_blank" rel="noreferrer">
+            Abrir no mapa
+          </a>
+        </div>
       )}
       <div className={`stage-fields${contract && step === 2 ? ' is-flow' : ''}`}>
         {shownFields.map((f) =>

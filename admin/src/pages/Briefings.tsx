@@ -9,6 +9,8 @@ import StatusChip from '../StatusChip';
 import NewBriefing from '../NewBriefing';
 
 const PAGE_SIZE = 20;
+/** At most this many answered briefings side by side */
+const COMPARE_MAX = 4;
 const PERIODS = [
   { id: 'tudo', label: 'Todo o período', months: 0 },
   { id: '12m', label: 'Últimos 12 meses', months: 12 },
@@ -37,6 +39,16 @@ export default function Briefings() {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [creating, setCreating] = useState(false);
+  // Compare mode: clicking an answered row picks it instead of opening it; picks are kept across pages and filters
+  const [comparing, setComparing] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const stopComparing = () => {
+    setComparing(false);
+    setPicked([]);
+  };
+  const togglePick = (id: string) =>
+    setPicked((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id].slice(-COMPARE_MAX)));
+  const pickedNames = picked.map((id) => briefings.find((b) => b.id === id)?.nome).filter(Boolean) as string[];
 
   const setParam = (key: string, value: string, fallback: string) => {
     const next = new URLSearchParams(params);
@@ -78,10 +90,21 @@ export default function Briefings() {
           <h1 className="display">Briefings</h1>
           <p className="muted">Crie o link pessoal de cada cliente e acompanhe quem já respondeu.</p>
         </div>
-        <button type="button" className="btn btn-orange" onClick={() => setCreating(true)}>
-          <Icon name="plus" size={18} />
-          Novo briefing
-        </button>
+        <div className="page-head-actions">
+          <button
+            type="button"
+            className={`btn btn-outline${comparing ? ' is-on' : ''}`}
+            aria-pressed={comparing}
+            onClick={() => (comparing ? stopComparing() : setComparing(true))}
+          >
+            <Icon name="menu" size={18} />
+            Comparar
+          </button>
+          <button type="button" className="btn btn-orange" onClick={() => setCreating(true)}>
+            <Icon name="plus" size={18} />
+            Novo briefing
+          </button>
+        </div>
       </header>
 
       <div className="filters">
@@ -173,14 +196,31 @@ export default function Briefings() {
                   return (
                     <tr
                       key={b.id}
-                      className={`row${isUnread(b) ? ' is-unread' : ''}`}
-                      onClick={() => navigate(`/briefings/${b.id}`)}
+                      className={`row${isUnread(b) ? ' is-unread' : ''}${
+                        comparing ? (answered ? ' is-pickable' : ' is-unpickable') : ''
+                      }${picked.includes(b.id) ? ' is-picked' : ''}`}
+                      aria-selected={comparing && answered ? picked.includes(b.id) : undefined}
+                      onClick={() => {
+                        if (!comparing) navigate(`/briefings/${b.id}`);
+                        else if (answered) togglePick(b.id);
+                      }}
                     >
                       <td>
-                        <Link to={`/briefings/${b.id}`} className="row-name" onClick={(e) => e.stopPropagation()}>
-                          {isUnread(b) && <span className="unread-dot" aria-label="Não lido" />}
-                          {b.nome}
-                        </Link>
+                        {comparing ? (
+                          <span className="row-name">
+                            {answered && (
+                              <span className="pick-mark" aria-hidden="true">
+                                {picked.includes(b.id) && <Icon name="check" size={12} />}
+                              </span>
+                            )}
+                            {b.nome}
+                          </span>
+                        ) : (
+                          <Link to={`/briefings/${b.id}`} className="row-name" onClick={(e) => e.stopPropagation()}>
+                            {isUnread(b) && <span className="unread-dot" aria-label="Não lido" />}
+                            {b.nome}
+                          </Link>
+                        )}
                         <div className="muted small">{b.email || '—'}</div>
                       </td>
                       <td>
@@ -195,7 +235,7 @@ export default function Briefings() {
                       <td>{answered ? startLabel(b.inicio) : '—'}</td>
                       <td className="muted">{answered ? listLabel(b.estilo) : '—'}</td>
                       <td className="actions">
-                        {answered ? (
+                        {comparing ? null : answered ? (
                           <a href={pdfUrl(b.id)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
                             PDF
                           </a>
@@ -236,6 +276,34 @@ export default function Briefings() {
           )}
         </div>
       </section>
+
+      {comparing && (
+        <div className="compare-bar" role="region" aria-label="Comparar briefings">
+          <span>
+            <strong>
+              {picked.length === 0
+                ? 'Clique nos briefings respondidos'
+                : `${picked.length} ${picked.length === 1 ? 'selecionado' : 'selecionados'}`}
+            </strong>
+            <span className="muted small">
+              {picked.length < 2
+                ? `Escolha ${picked.length ? 'mais um' : 'de 2 a 4'} para comparar lado a lado`
+                : pickedNames.join(' · ')}
+            </span>
+          </span>
+          <button type="button" className="link-btn" onClick={stopComparing}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="btn btn-blue btn-compact"
+            disabled={picked.length < 2}
+            onClick={() => navigate(`/briefings/comparar?ids=${picked.join(',')}`)}
+          >
+            Comparar lado a lado
+          </button>
+        </div>
+      )}
 
       {creating && <NewBriefing onClose={() => setCreating(false)} />}
     </div>

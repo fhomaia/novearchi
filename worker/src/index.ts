@@ -124,7 +124,7 @@ async function handleBriefing(request: Request, env: Env, url: URL): Promise<Res
   let emailError: string | null = null;
   try {
     const pdf = await briefingPdf(answers, submittedAt, hidden);
-    await sendEmail(env, answers, pdf, submittedAt);
+    await sendEmail(env, answers, pdf, submittedAt, id);
   } catch (e) {
     emailError = e instanceof Error ? e.message : String(e);
     console.error('briefing email failed', { id, emailError });
@@ -197,11 +197,13 @@ function cleanAnswers(input: unknown, hidden: Set<string>): Answers | null {
   return answers;
 }
 
-async function sendEmail(env: Env, answers: Answers, pdf: Uint8Array, submittedAt: Date): Promise<void> {
+async function sendEmail(env: Env, answers: Answers, pdf: Uint8Array, submittedAt: Date, id: string): Promise<void> {
   const nome = String(answers.nome).trim();
   const email = String(answers.email).trim();
   const filename = briefingFilename(nome, submittedAt);
-  const { subject, text, html } = briefingEmail(answers, submittedAt, filename);
+  // The briefing's page in the office area (the dev admin when running locally)
+  const page = `${env.DEV_ADMIN_EMAIL ? 'http://localhost:5174' : `https://${env.ADMIN_HOST}`}/briefings/${id}`;
+  const { subject, text, html } = briefingEmail(answers, submittedAt, filename, page);
   await sendMail(env, {
     to: env.MAIL_TO,
     // Answering the email writes straight to the client (when the office has their email)

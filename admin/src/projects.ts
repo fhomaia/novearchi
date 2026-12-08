@@ -1,5 +1,5 @@
 import { STAGES, isFileRef, splitDateTime, stageOf, type FieldValue, type Stage, type StageField } from '../../src/projects/stages';
-import type { Project, Signature } from './api';
+import type { BriefingItem, Project, Signature } from './api';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -80,7 +80,8 @@ const todayHere = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sa
 const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 
 /** Where a project stands inside its stage; `signature`, its contract out for e-signature, if any */
-export function stageStatus(project: Project, signature?: Signature): StageStatus {
+/** `briefings`: the project's own (Levantamento says when none was sent yet) */
+export function stageStatus(project: Project, signature?: Signature, briefings: BriefingItem[] = []): StageStatus {
   const d = project.dados[project.etapa] ?? {};
   const str = (id: string) => (typeof d[id] === 'string' ? (d[id] as string) : '');
   const today = todayHere();
@@ -112,9 +113,11 @@ export function stageStatus(project: Project, signature?: Signature): StageStatu
       return { text: 'Enviar contrato', tone: 'todo' };
     }
     case 'levantamento': {
-      if (d.medidas === true && d.fotos === true) return { text: 'Medidas e fotos feitas', tone: 'done' };
-      if (!str('visita')) return { text: 'Agendar visita', tone: 'todo' };
-      return booked('visita', 'Visita') ?? { text: 'Registrar medidas e fotos', tone: 'todo' };
+      if (!str('visita')) {
+        return briefings.length ? { text: 'Agendar visita', tone: 'todo' } : { text: 'Enviar briefing', tone: 'todo' };
+      }
+      const visita = splitDateTime(str('visita')).date;
+      return booked('visita', 'Visita') ?? { text: `Visita feita em ${dayMonth(visita)}`, tone: 'done' };
     }
     case 'preliminar':
     case 'anteprojeto':

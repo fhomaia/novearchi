@@ -66,7 +66,13 @@ export interface Stage {
    * Steps inside the stage's panel, each with its fields (by id), in order. A step is done once its
    * `doneWhen` field is filled; the panel opens on the first step not done
    */
-  steps?: readonly { title: string; fields: readonly string[]; doneWhen: string }[];
+  steps?: readonly {
+    title: string;
+    fields: readonly string[];
+    doneWhen: string;
+    /** The project's briefings (Levantamento): done once one of them is answered, not by a field */
+    briefing?: true;
+  }[];
 }
 
 const delivery = (stage: string): StageField[] => [
@@ -148,11 +154,14 @@ export const STAGES: readonly Stage[] = [
   {
     id: 'levantamento',
     title: 'Levantamento',
+    // The family's briefings first (one or more, sent from here), then the visit
+    steps: [
+      { title: 'Briefing', fields: [], doneWhen: 'briefing', briefing: true },
+      { title: 'Agendamento da visita', fields: ['visita', 'visita_convidados'], doneWhen: 'visita' },
+    ],
     fields: [
-      { id: 'visita', label: 'Visita', type: 'datetime', agenda: { title: 'Visita de levantamento', kind: 'visita' } },
+      { id: 'visita', label: 'Visita de levantamento', type: 'datetime', agenda: { title: 'Visita de levantamento', kind: 'visita' } },
       guests('visita'),
-      { id: 'medidas', label: 'Medidas feitas', type: 'check' },
-      { id: 'fotos', label: 'Fotos feitas', type: 'check' },
     ],
   },
   { id: 'preliminar', title: 'Preliminar', fields: delivery('preliminar') },

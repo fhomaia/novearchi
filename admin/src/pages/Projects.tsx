@@ -248,8 +248,12 @@ function Card({ project, open, onOpen, dragging, onDragStart, onDragOver }: {
   onDragStart: () => void;
   onDragOver: (after: boolean) => void;
 }) {
-  const { signatures } = useSession();
-  const status = stageStatus(project, signatures?.find((s) => s.project_id === project.id));
+  const { signatures, briefings } = useSession();
+  const status = stageStatus(
+    project,
+    signatures?.find((s) => s.project_id === project.id),
+    briefings.filter((b) => b.project_id === project.id),
+  );
   const ref = useRef<HTMLButtonElement>(null);
   // An open card (from a link, or after moving it) is scrolled into view
   useEffect(() => {
@@ -411,7 +415,11 @@ function AnswerTag({ project }: { project: Project }) {
 }
 
 function StatusPill({ project }: { project: Project }) {
-  const { signatures } = useSession();
-  const status = stageStatus(project, signatures?.find((s) => s.project_id === project.id));
+  const { signatures, briefings } = useSession();
+  const status = stageStatus(
+    project,
+    signatures?.find((s) => s.project_id === project.id),
+    briefings.filter((b) => b.project_id === project.id),
+  );
   return <span className={`project-status tone-${status.tone}`}>{status.text}</span>;
 }

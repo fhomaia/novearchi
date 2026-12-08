@@ -208,6 +208,8 @@ export async function handleProjects(request: Request, env: Env, path: string, b
     await env.DB.prepare('UPDATE events SET project_id = NULL WHERE project_id = ?1').bind(id).run();
     await dropSignatures(env, id);
     await env.DB.prepare('DELETE FROM contract_versions WHERE project_id = ?1').bind(id).run();
+    // Its briefings stay, on their own
+    await env.DB.prepare('UPDATE briefings SET project_id = NULL WHERE project_id = ?1').bind(id).run();
     await syncProject(env, id, null);
     console.log('project deleted', { id, by });
     return json({ ok: true });

@@ -8,6 +8,8 @@ import { dateLong, firstName, maskPhone } from '../format';
 import { inviteLink, inviteMessage, statusOf, whatsappInvite } from '../status';
 import Notes from '../Notes';
 import StatusChip from '../StatusChip';
+import AnswerView from '../AnswerView';
+import { useBack } from '../backTo';
 import { visibleChapters } from '../../../src/briefing/visibility';
 import QuestionPicker from '../QuestionPicker';
 import { minutesOf, questionsSummary } from '../questions';
@@ -18,7 +20,7 @@ type Saving = 'idle' | 'saving' | 'saved' | 'error';
 
 export default function BriefingDetail() {
   const { id = '' } = useParams();
-  const { patchBriefing } = useSession();
+  const { patchBriefing, projects } = useSession();
   const navigate = useNavigate();
   const [briefing, setBriefing] = useState<Briefing | null>(null);
   const [missing, setMissing] = useState(false);
@@ -98,6 +100,9 @@ export default function BriefingDetail() {
   const answers = briefing.answers;
   const contactLink = whatsappLink(briefing.telefone);
 
+  // The project it was sent from (Levantamento)
+  const owner = briefing.project_id ? projects.find((p) => p.id === briefing.project_id) : undefined;
+
   return (
     <div className="page detail">
       <BackLink />
@@ -114,6 +119,12 @@ export default function BriefingDetail() {
                   ? `Link enviado em ${dateLong(briefing.sent_at)}`
                   : `Criado em ${dateLong(briefing.created_at)}`}
             </span>
+            {owner && (
+              <Link className="detail-project" to={`/projetos?projeto=${owner.id}&etapa=levantamento`}>
+                <Icon name="folder" size={14} />
+                {owner.nome}
+              </Link>
+            )}
           </div>
         </div>
         {answers && (
@@ -165,8 +176,8 @@ export default function BriefingDetail() {
 
         <aside className="detail-side">
           <Timeline briefing={briefing} />
-          <Notes key={briefing.id} initial={briefing.notes} onSave={(notes) => save({ notes })} />
-          <ContactForm key={briefing.id} briefing={briefing} onSave={save} />
+          <Notes key={`notas-${briefing.id}`} initial={briefing.notes} onSave={(notes) => save({ notes })} />
+          <ContactForm key={`contato-${briefing.id}`} briefing={briefing} onSave={save} />
           {briefing.email_status === 'failed' && (
             <p className="warning">O e-mail de aviso deste briefing não foi enviado ao escritório.</p>
           )}
@@ -205,16 +216,18 @@ function Answers({ answers, hidden }: { answers: NonNullable<Briefing['answers']
   return (
     <>
       {visibleChapters(hidden).map((chapter) => {
-        const rows = chapter.questions.map((q) => ({ q, text: formatAnswer(q, answers) })).filter((r) => r.text);
+        const rows = chapter.questions.filter((q) => formatAnswer(q, answers));
         if (!rows.length) return null;
         return (
           <section key={chapter.title} className="panel chapter">
             <h2>{chapter.title}</h2>
             <dl>
-              {rows.map(({ q, text }) => (
+              {rows.map((q) => (
                 <div key={q.id} className="qa">
                   <dt>{labelFor(q, name)}</dt>
-                  <dd>{text}</dd>
+                  <dd>
+                    <AnswerView q={q} answers={answers} />
+                  </dd>
                 </div>
               ))}
             </dl>
@@ -484,11 +497,13 @@ function ContactForm({ briefing, onSave }: { briefing: Briefing; onSave: (c: Bri
   );
 }
 
+/** Back to the page that opened it (the list, a project, a comparison) */
 function BackLink() {
+  const back = useBack({ to: '/briefings', label: 'Briefings' });
   return (
-    <Link to="/briefings" className="back">
+    <Link to={back.to} state={back.state} className="back">
       <Icon name="back" size={16} />
-      Briefings
+      {back.label}
     </Link>
   );
 }

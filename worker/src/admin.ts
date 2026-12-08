@@ -29,6 +29,8 @@ interface BriefingRow {
   notes: string;
   hidden: string;
   updated_at: string | null;
+  /** The project it was sent from (its Levantamento stage), if any */
+  project_id: string | null;
 }
 
 const parseAnswers = (raw: string | null): Answers | null => {
@@ -119,7 +121,7 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
   if (path === '/briefings' && request.method === 'GET') {
     const { results } = await env.DB.prepare(
       `SELECT id, token, created_at, sent_at, answered_at, seen_at, nome, email, telefone, answers,
-              email_status, updated_at, hidden
+              email_status, updated_at, hidden, project_id
        FROM briefings ORDER BY COALESCE(answered_at, created_at) DESC`,
     ).all<BriefingRow>();
     return json({
@@ -181,13 +183,22 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     if (mail && !EMAIL_RE.test(mail)) return json({ error: 'invalid_email' }, 400);
     const hidden = body.hidden === undefined ? [] : hiddenFrom(body.hidden);
     if (!hidden) return json({ error: 'invalid_hidden' }, 400);
+    // Sent from a project's Levantamento: it belongs to that project
+    let projectId: string | null = null;
+    if (body.project_id !== undefined && body.project_id !== null) {
+      const found =
+        typeof body.project_id === 'string' &&
+        (await env.DB.prepare('SELECT id FROM projects WHERE id = ?1').bind(body.project_id).first<{ id: string }>());
+      if (!found) return json({ error: 'invalid_project' }, 400);
+      projectId = found.id;
+    }
     const id = crypto.randomUUID();
     const token = newToken();
     await env.DB.prepare(
-      `INSERT INTO briefings (id, token, created_at, nome, saudacao, email, telefone, hidden)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+      `INSERT INTO briefings (id, token, created_at, nome, saudacao, email, telefone, hidden, project_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
     )
-      .bind(id, token, new Date().toISOString(), nome, saudacao, mail, telefone, JSON.stringify(hidden))
+      .bind(id, token, new Date().toISOString(), nome, saudacao, mail, telefone, JSON.stringify(hidden), projectId)
       .run();
     console.log('briefing invite created', { id, by: email });
     // The token lets the admin send the link right away ("Criar e enviar")
