@@ -2,7 +2,7 @@
 // Shared by the admin area (board, cards, forms) and the Worker (validation). The fields are
 // stored as JSON, so adding, renaming or removing one here needs no database migration.
 
-export type FieldType = 'money' | 'date' | 'datetime' | 'number' | 'check' | 'text' | 'select' | 'file';
+export type FieldType = 'money' | 'date' | 'datetime' | 'number' | 'check' | 'text' | 'select' | 'file' | 'guests';
 
 export interface StageField {
   id: string;
@@ -20,10 +20,29 @@ export interface StageField {
    * Google Calendar) with this title, followed by the project's name
    */
   agenda?: { title: string; kind: AgendaKind };
+  /** A 'guests' field: the appointment field whose Google event they are invited to */
+  guestsOf?: string;
+}
+
+/** The guests field of an appointment: emails, comma-separated, invited to its Google event */
+const guests = (of: string): StageField => ({ id: `${of}_convidados`, label: 'Convidados', type: 'guests', guestsOf: of });
+
+const EMAIL_RE = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
+export const MAX_GUESTS = 20;
+
+/** Valid, distinct, lower-case guest emails from a comma-separated text */
+export function parseGuests(value: unknown): string[] {
+  if (typeof value !== 'string') return [];
+  const seen = new Set<string>();
+  for (const part of value.split(',')) {
+    const email = part.trim().toLowerCase();
+    if (EMAIL_RE.test(email) && email.length <= 200) seen.add(email);
+  }
+  return [...seen].slice(0, MAX_GUESTS);
 }
 
 /** Kinds of appointment, each with its colour in the calendar */
-export type AgendaKind = 'reuniao' | 'visita' | 'entrega';
+export type AgendaKind = 'reuniao' | 'visita' | 'entrega' | 'evento';
 
 /** Optional stages are switched on per project with these flags */
 export type OptionalFlag = 'aprovacao' | 'obra';
@@ -46,15 +65,16 @@ export const STAGES: readonly Stage[] = [
     id: 'proposta',
     title: 'Proposta',
     fields: [
-      { id: 'valor', label: 'Valor proposto', type: 'money' },
-      { id: 'enviada', label: 'Enviada em', type: 'date' },
-      { id: 'validade', label: 'Validade', type: 'date' },
       {
         id: 'reuniao',
         label: 'Reunião de apresentação',
         type: 'datetime',
         agenda: { title: 'Apresentação da proposta', kind: 'reuniao' },
       },
+      guests('reuniao'),
+      { id: 'valor', label: 'Valor proposto', type: 'money' },
+      { id: 'enviada', label: 'Enviada em', type: 'date' },
+      { id: 'validade', label: 'Validade', type: 'date' },
       {
         id: 'arquivo',
         label: 'Arquivo da proposta',
@@ -76,6 +96,7 @@ export const STAGES: readonly Stage[] = [
     title: 'Levantamento',
     fields: [
       { id: 'visita', label: 'Visita', type: 'datetime', agenda: { title: 'Visita de levantamento', kind: 'visita' } },
+      guests('visita'),
       { id: 'medidas', label: 'Medidas feitas', type: 'check' },
       { id: 'fotos', label: 'Fotos feitas', type: 'check' },
     ],
@@ -101,6 +122,7 @@ export const STAGES: readonly Stage[] = [
       { id: 'inicio', label: 'Início', type: 'date' },
       { id: 'termino', label: 'Previsão de término', type: 'date' },
       { id: 'visita', label: 'Próxima visita', type: 'datetime', agenda: { title: 'Visita de obra', kind: 'visita' } },
+      guests('visita'),
     ],
   },
   { id: 'conclusao', title: 'Conclusão', fields: [{ id: 'concluido', label: 'Concluído em', type: 'date' }] },
@@ -133,7 +155,8 @@ export const stageOf = (id: string) => STAGES.find((s) => s.id === id);
 
 const MAX_TEXT = 500;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+/** Start and, optionally, end: 2026-12-10T15:30 or 2026-12-10T15:30/17:00 (local time in Brasília) */
+const DATETIME_RE = /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})(?:\/(\d{2}:\d{2}))?$/;
 
 /** A field value as the config allows it, or undefined to drop it (empty or the wrong kind) */
 function cleanValue(field: StageField, value: unknown): FieldValue | undefined {
@@ -147,9 +170,19 @@ function cleanValue(field: StageField, value: unknown): FieldValue | undefined {
       return typeof value === 'string' && DATE_RE.test(value) ? value : undefined;
     // Local time in Brasília, as the datetime-local input gives it; a bare date is an all-day one
     case 'datetime':
-      return typeof value === 'string' && (DATETIME_RE.test(value) || DATE_RE.test(value)) ? value : undefined;
+      if (typeof value !== 'string') return undefined;
+      if (DATE_RE.test(value)) return value;
+      {
+        const m = DATETIME_RE.exec(value);
+        // The end, when given, comes after the start on the same day
+        return m && (!m[2] || m[2] > m[1]) ? value : undefined;
+      }
     case 'select':
       return typeof value === 'string' && field.options?.includes(value) ? value : undefined;
+    case 'guests': {
+      const list = parseGuests(value);
+      return list.length ? list.join(',') : undefined;
+    }
     case 'file':
       return isFileRef(value)
         ? { id: value.id, name: value.name.slice(0, MAX_TEXT), size: value.size, type: value.type.slice(0, 100), at: value.at }
@@ -201,6 +234,28 @@ export interface Appointment {
   date: string;
   /** HH:MM, absent for all-day ones */
   time?: string;
+  /** HH:MM when it was given; otherwise the calendar takes an hour */
+  end?: string;
+  /** Emails invited to it */
+  guests?: string[];
+}
+
+/**
+ * When an event made in the calendar happens: a whole day (2026-12-10) or a start and an end on one
+ * day (2026-12-10T15:30/17:00)
+ */
+export function validWhen(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (DATE_RE.test(value)) return true;
+  const m = DATETIME_RE.exec(value);
+  return !!m && !!m[2] && m[2] > m[1];
+}
+
+/** Day, start and end of a 'datetime' value ("2026-12-10T15:30/17:00"); missing parts empty */
+export function splitDateTime(value: string): { date: string; time: string; end: string } {
+  const [date = '', rest = ''] = value.split('T');
+  const [time = '', end = ''] = rest.split('/');
+  return { date, time, end };
 }
 
 /** Every appointment in a project's filled fields */
@@ -209,10 +264,12 @@ export function appointmentsOf(project: { id: string; nome: string; dados: Stage
     stage.fields.flatMap((field) => {
       const value = project.dados[stage.id]?.[field.id];
       if (!field.agenda || typeof value !== 'string' || !value) return [];
-      const [date, time] = value.split('T');
+      const { date, time, end } = splitDateTime(value);
+      const invited = parseGuests(project.dados[stage.id]?.[`${field.id}_convidados`]);
       return [{
         projectId: project.id, project: project.nome, stage: stage.id, field: field.id,
-        title: field.agenda.title, kind: field.agenda.kind, date, ...(time ? { time } : {}),
+        title: field.agenda.title, kind: field.agenda.kind, date, ...(time ? { time } : {}), ...(end ? { end } : {}),
+        ...(invited.length ? { guests: invited } : {}),
       }];
     }),
   );

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { BriefingItem, Project } from './api';
+import type { BriefingItem, CalendarEvent, Project } from './api';
 
 export interface Session {
   email: string;
@@ -15,6 +15,10 @@ export interface Session {
   patchProject: (id: string, project: Project | null) => void;
   /** Opens the new-project form, from the menu or any page */
   newProject: () => void;
+  /** Events made in the calendar */
+  events: CalendarEvent[];
+  /** Puts a created or changed event in the shared list, or drops it (null) */
+  patchEvent: (id: string, event: CalendarEvent | null) => void;
 }
 
 export const SessionContext = createContext<Session | null>(null);

@@ -3,14 +3,16 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useSession } from '../session';
 import { Icon } from '../icons';
 import GoogleCalendar from '../GoogleCalendar';
+import EventPanel from '../EventPanel';
 import { google, type GoogleStatus, type OuterEvent } from '../api';
-import { appointmentsOf, type AgendaKind, type Appointment } from '../../../src/projects/stages';
+import { appointmentsOf, splitDateTime, type AgendaKind, type Appointment } from '../../../src/projects/stages';
 
 type Kind = AgendaKind | 'google';
 const KINDS: { id: Kind; label: string }[] = [
   { id: 'reuniao', label: 'Reuniões' },
   { id: 'visita', label: 'Visitas' },
   { id: 'entrega', label: 'Entregas' },
+  { id: 'evento', label: 'Eventos' },
 ];
 const WEEKDAYS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
 const MAX_PER_DAY = 4;
@@ -34,7 +36,7 @@ const projectLink = (a: Appointment) => `/projetos?projeto=${a.projectId}`;
 
 /** Month view of the appointments in the projects' fields (meetings, visits, deliveries) and a list of the next ones */
 export default function Calendar() {
-  const { projects } = useSession();
+  const { projects, events } = useSession();
   const today = todayIso();
   // The month shown lives in the URL (?mes=2026-12), so going back to it keeps the place
   const [params, setParams] = useSearchParams();
@@ -52,13 +54,48 @@ export default function Calendar() {
     google.status().then(setStatus, () => setStatus(null));
   }, []);
 
-  const all = useMemo(() => projects.flatMap(appointmentsOf).sort(byWhen), [projects]);
+  // The projects' appointments and the events made here, in one list (an event's id goes in `field`)
+  const all = useMemo(
+    () =>
+      [
+        ...projects.flatMap(appointmentsOf),
+        ...events.map((e): Appointment => {
+          const { date, time, end } = splitDateTime(e.quando);
+          const project = projects.find((p) => p.id === e.project_id);
+          return {
+            projectId: e.project_id ?? '', project: e.titulo, stage: 'evento', field: e.id,
+            title: project ? project.nome : 'Evento', kind: 'evento', date, ...(time ? { time } : {}), ...(end ? { end } : {}),
+          };
+        }),
+      ].sort(byWhen),
+    [projects, events],
+  );
   const shown = all.filter((a) => !hidden.includes(a.kind));
 
+  // Changes one thing in the address, keeping the rest (month, open event)
+  const setParam = (changes: Record<string, string | null>) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [k, v] of Object.entries(changes)) {
+          if (v === null) next.delete(k);
+          else next.set(k, v);
+        }
+        return next;
+      },
+      { replace: true },
+    );
   const goTo = (offset: number) => {
     const d = new Date(year, month + offset, 1);
-    setParams({ mes: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }, { replace: true });
+    setParam({ mes: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` });
   };
+
+  // The event panel: ?evento=<id> to change one, ?evento=novo&dia=<day> to make one
+  const openId = params.get('evento');
+  const openEvent = openId && openId !== 'novo' ? events.find((e) => e.id === openId) ?? null : null;
+  const panelOpen = openId === 'novo' || !!openEvent;
+  const newOn = (day: string | null) => setParam({ evento: 'novo', dia: day });
+  const closePanel = () => setParam({ evento: null, dia: null });
 
   // Whole weeks, Monday first, covering the month
   const days = useMemo(() => {
@@ -99,8 +136,18 @@ export default function Calendar() {
     add(a.date, {
       key: `${a.projectId}-${a.stage}-${a.field}`,
       time: a.time ?? '',
-      node: (
-        <Link to={projectLink(a)} className={`event kind-${a.kind}`} title={`${a.time ? `${a.time} · ` : ''}${a.title} · ${a.project}`}>
+      node: a.kind === 'evento' ? (
+        <button
+          type="button"
+          className={`event kind-evento${openId === a.field ? ' is-open' : ''}`}
+          title={`${a.time ? `${a.time}${a.end ? `–${a.end}` : ''} · ` : ''}${a.project}`}
+          onClick={() => setParam({ evento: a.field, dia: null })}
+        >
+          {a.time && <span className="event-time">{a.time}</span>}
+          <span className="event-text">{a.project}</span>
+        </button>
+      ) : (
+        <Link to={projectLink(a)} className={`event kind-${a.kind}`} title={`${a.time ? `${a.time}${a.end ? `–${a.end}` : ''} · ` : ''}${a.title} · ${a.project}`}>
           {a.time && <span className="event-time">{a.time}</span>}
           <span className="event-text">{a.project}</span>
         </Link>
@@ -138,6 +185,10 @@ export default function Calendar() {
     <div className="page calendar-page">
       <div className="projects-bar">
         <h1 className="display">Calendário</h1>
+        <button type="button" className="btn btn-orange btn-compact" onClick={() => newOn(null)}>
+          <Icon name="plus" size={16} />
+          Novo evento
+        </button>
         <div className="kind-filter" role="group" aria-label="Mostrar">
           {[...KINDS, ...(canRead ? [{ id: 'google' as const, label: 'Google' }] : [])].map((k) => {
             const on = !hidden.includes(k.id);
@@ -187,7 +238,12 @@ export default function Calendar() {
               return (
                 <div
                   key={key}
-                  className={`month-day${outside ? ' is-outside' : ''}${key === today ? ' is-today' : ''}`}
+                  className={`month-day${outside ? ' is-outside' : ''}${key === today ? ' is-today' : ''}${openId === 'novo' && params.get('dia') === key ? ' is-picked' : ''}`}
+                  // A click on the day (not on an event) makes an event there
+                  onClick={(e) => {
+                    if (!(e.target as HTMLElement).closest('.event, .event-more')) newOn(key);
+                  }}
+                  title="Clique para criar um evento neste dia"
                 >
                   <span className="month-day-number">{d.getDate()}</span>
                   {items.slice(0, MAX_PER_DAY).map((item) => (
@@ -201,6 +257,10 @@ export default function Calendar() {
         </section>
 
         <aside className="panel upcoming">
+          {panelOpen ? (
+            <EventPanel key={openEvent?.id ?? 'novo'} event={openEvent} day={params.get('dia')} onClose={closePanel} />
+          ) : (
+          <>
           {status && (
             <GoogleCalendar status={status} onStatus={setStatus} onShown={() => setShownVersion((v) => v + 1)} />
           )}
@@ -214,7 +274,10 @@ export default function Calendar() {
             <ul className="upcoming-list">
               {upcoming.map((a) => (
                 <li key={`${a.projectId}-${a.stage}-${a.field}`}>
-                  <Link to={projectLink(a)} className={`upcoming-item kind-${a.kind}`}>
+                  <Link
+                    to={a.kind === 'evento' ? `/calendario?evento=${a.field}` : projectLink(a)}
+                    className={`upcoming-item kind-${a.kind}`}
+                  >
                     <span className="upcoming-date">
                       <strong>{a.date.slice(8, 10)}</strong>
                       {new Date(`${a.date}T12:00`).toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '')}
@@ -224,13 +287,15 @@ export default function Calendar() {
                       <span className="muted small">
                         {a.title}
                         {a.date === today ? ' · hoje' : ''}
-                        {a.time ? ` · ${a.time}` : ' · dia inteiro'}
+                        {a.time ? ` · ${a.time}${a.end ? `–${a.end}` : ''}` : ' · dia inteiro'}
                       </span>
                     </span>
                   </Link>
                 </li>
               ))}
             </ul>
+          )}
+          </>
           )}
         </aside>
       </div>

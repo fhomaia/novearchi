@@ -6,8 +6,10 @@ import { useSession } from './session';
 import { Icon } from './icons';
 import Notes from './Notes';
 import OriginPicker from './OriginPicker';
+import AppointmentPicker from './AppointmentPicker';
+import GuestsInput from './GuestsInput';
 import { dateLong, maskPhone } from './format';
-import { STAGES, daysInStage, daysLabel, sizeLabel, stageTitle } from './projects';
+import { STAGES, appointmentComplete, daysInStage, daysLabel, sizeLabel, stageTitle } from './projects';
 import { callName, whatsappLink } from '../../src/briefing/contact';
 import { whatsappInvite } from './status';
 import { isFileRef, stageOf, type FieldValue, type FileRef, type Stage, type StageField } from '../../src/projects/stages';
@@ -238,6 +240,7 @@ function StagePanel({ project, stage, onSave }: {
   const [draft, setDraft] = useState<Draft>(initial);
   const [baseline, setBaseline] = useState(() => JSON.stringify(initial()));
   const [state, setState] = useState<Saving>('idle');
+  const [missing, setMissing] = useState<string[]>([]);
   const changed = JSON.stringify(draft) !== baseline;
 
   // Values changed elsewhere (e.g. "Enviada em" set by sending the proposal) show up while nothing is being edited
@@ -251,16 +254,23 @@ function StagePanel({ project, stage, onSave }: {
 
   const set = (field: StageField, value: FieldValue | '') => {
     setDraft((d) => ({ ...d, [field.id]: value }));
+    setMissing((m) => m.filter((id) => id !== field.id));
     setState('idle');
   };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const values: Record<string, FieldValue> = {};
+    // A date and time needs both, or neither
+    const incomplete = stage.fields.filter((f) => f.type === 'datetime' && !appointmentComplete(String(draft[f.id] ?? '')));
+    if (incomplete.length) {
+      setMissing(incomplete.map((f) => f.id));
+      return;
+    }
     for (const f of stage.fields) {
       if (f.type === 'file') continue;
       const v = draft[f.id];
-      if (v === '' || v === false) continue;
+      if (v === '' || v === false || v === 'T') continue;
       if (f.type === 'money') {
         const n = parseMoney(String(v));
         if (n === null) {
@@ -285,10 +295,35 @@ function StagePanel({ project, stage, onSave }: {
     <form className="stage-panel" onSubmit={submit}>
       <div className="stage-fields">
         {stage.fields.map((f) =>
-          f.type === 'file' ? (
+          // Guests show inside their appointment
+          f.type === 'guests' ? null : f.type === 'file' ? (
             <FileField key={f.id} project={project} stage={stage} field={f} />
           ) : (
-            <FieldInput key={f.id} field={f} value={draft[f.id]} onChange={(v) => set(f, v)} />
+            f.type === 'datetime' ? (
+              <div key={f.id} className="appointment-block">
+              <AppointmentPicker
+                key={f.id}
+                label={f.label}
+                value={String(draft[f.id] ?? '')}
+                missing={missing.includes(f.id)}
+                pending={String(draft[f.id] ?? '') !== String(JSON.parse(baseline)[f.id] ?? '')}
+                onChange={(v) => set(f, v)}
+                skip={`${project.id}.${stage.id}.${f.id}`}
+              />
+              {stage.fields
+                .filter((g) => g.type === 'guests' && g.guestsOf === f.id)
+                .map((g) => (
+                  <GuestsInput
+                    key={g.id}
+                    value={String(draft[g.id] ?? '')}
+                    onChange={(v) => set(g, v)}
+                    suggest={project.email ? { name: callName(project.cliente), email: project.email } : undefined}
+                  />
+                ))}
+              </div>
+            ) : (
+              <FieldInput key={f.id} field={f} value={draft[f.id]} onChange={(v) => set(f, v)} />
+            )
           ),
         )}
       </div>
@@ -297,6 +332,7 @@ function StagePanel({ project, stage, onSave }: {
         <span className="status-line" role="status">
           {state === 'saving' && 'Salvando…'}
           {state === 'saved' && !changed && 'Etapa salva.'}
+          {state === 'idle' && changed && <span className="unsaved">Alterações não salvas: clique em Salvar{stage.fields.some((f) => f.agenda) ? ' para gravar e atualizar a agenda' : ''}.</span>}
           {state === 'error' && <span className="error">Confira os valores e tente de novo.</span>}
         </span>
         <button type="submit" className="btn btn-orange btn-compact" disabled={!changed || state === 'saving'}>
@@ -350,7 +386,7 @@ function FieldInput({ field, value, onChange }: {
       ) : (
         <input
           type={
-            field.type === 'date' ? 'date' : field.type === 'datetime' ? 'datetime-local' : field.type === 'number' ? 'number' : 'text'
+            field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'
           }
           min={field.type === 'number' ? 0 : undefined}
           step={field.type === 'number' ? 1 : undefined}

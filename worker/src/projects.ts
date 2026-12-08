@@ -190,6 +190,8 @@ export async function handleProjects(request: Request, env: Env, path: string, b
     const listed = await env.FILES.list({ prefix: `projects/${id}/` });
     if (listed.objects.length) await env.FILES.delete(listed.objects.map((o) => o.key));
     await env.DB.prepare('DELETE FROM file_shares WHERE project_id = ?1').bind(id).run();
+    // Events made in the calendar about it stay, no longer tied to a project
+    await env.DB.prepare('UPDATE events SET project_id = NULL WHERE project_id = ?1').bind(id).run();
     await syncProject(env, id, null);
     console.log('project deleted', { id, by });
     return json({ ok: true });

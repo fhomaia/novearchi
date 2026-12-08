@@ -1,4 +1,4 @@
-import { STAGES, isFileRef, stageOf, type FieldValue, type Stage, type StageField } from '../../src/projects/stages';
+import { STAGES, isFileRef, splitDateTime, stageOf, type FieldValue, type Stage, type StageField } from '../../src/projects/stages';
 import type { Project } from './api';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -12,9 +12,9 @@ export function fieldText(field: StageField, value: FieldValue | undefined): str
       return money.format(Number(value));
     case 'date':
     case 'datetime': {
-      const [day, time] = String(value).split('T');
-      const [y, m, d] = day.split('-');
-      return `${d}/${m}/${y}${time ? ` às ${time}` : ''}`;
+      const { date, time, end } = splitDateTime(String(value));
+      const [y, m, d] = date.split('-');
+      return `${d}/${m}/${y}${time && end ? `, ${time}–${end}` : time ? ` às ${time}` : ''}`;
     }
     case 'check':
       return value ? 'Sim' : 'Não';
@@ -28,7 +28,7 @@ export function stageSummary(project: Project, limit = 2): { label: string; text
   const stage = stageOf(project.etapa);
   const values = project.dados[project.etapa] ?? {};
   return (stage?.fields ?? [])
-    .filter((f) => values[f.id] !== undefined)
+    .filter((f) => values[f.id] !== undefined && f.type !== 'guests')
     .slice(0, limit)
     .map((f) => ({ label: f.label, text: fieldText(f, values[f.id]) }));
 }
@@ -59,3 +59,10 @@ export function projectFigures(projects: Project[]) {
 }
 
 export { STAGES };
+
+/** "YYYY-MM-DDTHH:MM/HH:MM" with every part, the end after the start; or empty */
+export const appointmentComplete = (value: string) => {
+  if (value === '') return true;
+  const { date, time, end } = splitDateTime(value);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{2}:\d{2}$/.test(time) && /^\d{2}:\d{2}$/.test(end) && end > time;
+};
