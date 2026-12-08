@@ -7,6 +7,7 @@ import { sendMail } from './resend';
 import { callName } from '../../src/briefing/contact';
 import { EMAIL_RE, MAX_NOTES, field, json, readJson } from './http';
 import { handleProjects } from './projects';
+import { handleGoogle } from './google';
 import { ALL_QUESTIONS, minutesFor, parseHidden, visibleQuestions } from '../../src/briefing/visibility';
 
 
@@ -105,6 +106,10 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
         hidden: parseHidden(hidden) ?? [],
       })),
     });
+  }
+
+  if (path === '/google' || path.startsWith('/google/')) {
+    return handleGoogle(request, env, path.slice('/google'.length), email);
   }
 
   if (path === '/projects' || path.startsWith('/projects/')) {

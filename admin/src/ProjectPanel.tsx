@@ -5,6 +5,7 @@ import {
 import { useSession } from './session';
 import { Icon } from './icons';
 import Notes from './Notes';
+import OriginPicker from './OriginPicker';
 import { dateLong, maskPhone } from './format';
 import { STAGES, daysInStage, daysLabel, sizeLabel, stageTitle } from './projects';
 import { callName, whatsappLink } from '../../src/briefing/contact';
@@ -348,7 +349,9 @@ function FieldInput({ field, value, onChange }: {
         </span>
       ) : (
         <input
-          type={field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'}
+          type={
+            field.type === 'date' ? 'date' : field.type === 'datetime' ? 'datetime-local' : field.type === 'number' ? 'number' : 'text'
+          }
           min={field.type === 'number' ? 0 : undefined}
           step={field.type === 'number' ? 1 : undefined}
           maxLength={field.type === 'text' ? 500 : undefined}
@@ -368,6 +371,8 @@ function ProjectForm({ project, onSave }: { project: Project; onSave: (c: Projec
     telefone: p.telefone,
     email: p.email,
     endereco: p.endereco,
+    origem: p.origem,
+    origem_detalhe: p.origem_detalhe,
     aprovacao: p.aprovacao,
     obra: p.obra,
   });
@@ -413,6 +418,14 @@ function ProjectForm({ project, onSave }: { project: Project; onSave: (c: Projec
         <span>Endereço da obra</span>
         <input value={form.endereco} onChange={(e) => set('endereco', e.target.value)} maxLength={200} />
       </label>
+      <OriginPicker
+        origem={form.origem}
+        detalhe={form.origem_detalhe}
+        onChange={(o, d) => {
+          setForm((f) => ({ ...f, origem: o, origem_detalhe: d }));
+          setState('idle');
+        }}
+      />
       <fieldset className="checks">
         <legend className="muted small">Etapas opcionais</legend>
         <label>
@@ -527,7 +540,6 @@ function FileField({ project, stage, field }: { project: Project; stage: Stage; 
               </span>
             </span>
           </a>
-          {field.send && !confirmRemove && <SendFile project={project} file={file} send={field.send} />}
           {confirmRemove ? (
             <div className="file-card-actions">
               <span className="small">Remover o arquivo?</span>
@@ -568,6 +580,7 @@ function FileField({ project, stage, field }: { project: Project; stage: Stage; 
         </label>
       )}
       {error && <span className="error small">{error}</span>}
+      {field.send && <SendFile project={project} file={file} send={field.send} />}
     </div>
   );
 }
@@ -575,7 +588,8 @@ function FileField({ project, stage, field }: { project: Project; stage: Stage; 
 /** Sends the attached file to the client by email (attached) or WhatsApp (secret link in the message) */
 function SendFile({ project, file, send }: {
   project: Project;
-  file: FileRef;
+  /** Null until a file is attached: the buttons show, waiting for it */
+  file: FileRef | null;
   send: NonNullable<StageField['send']>;
 }) {
   const { patchProject } = useSession();
@@ -586,8 +600,14 @@ function SendFile({ project, file, send }: {
   const hasPhone = !!whatsappLink(project.telefone);
   const hasEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(project.email);
   const name = callName(project.cliente);
+  // What still keeps each button off, said under them
+  const missing = [
+    !file && `anexe o arquivo ${send.what.replace(/^a /, 'da ').replace(/^o /, 'do ')}`,
+    !hasEmail && !hasPhone && 'coloque o e-mail ou o telefone do cliente em "Mais sobre o projeto"',
+  ].filter(Boolean);
 
   const byWhatsapp = async () => {
+    if (!file) return;
     // Opened during the click, or the browser blocks it as a pop-up; filled in once the link exists
     const chat = window.open('', '_blank');
     setBusy('whatsapp');
@@ -610,6 +630,7 @@ function SendFile({ project, file, send }: {
   };
 
   const byEmail = async () => {
+    if (!file) return;
     setBusy('email');
     setError(null);
     try {
@@ -640,11 +661,11 @@ function SendFile({ project, file, send }: {
         </div>
       ) : (
         <div className="file-send-buttons">
-          <span className="small muted">Enviar ao cliente</span>
+          <span className="file-field-label">Enviar ao cliente</span>
           <button
             type="button"
             className="btn btn-blue btn-compact"
-            disabled={!hasEmail || !!busy}
+            disabled={!file || !hasEmail || !!busy}
             title={hasEmail ? undefined : 'Coloque o e-mail do cliente em "Mais sobre o projeto"'}
             onClick={() => {
               setDone(null);
@@ -657,7 +678,7 @@ function SendFile({ project, file, send }: {
           <button
             type="button"
             className="btn btn-blue btn-compact"
-            disabled={!hasPhone || !!busy}
+            disabled={!file || !hasPhone || !!busy}
             title={hasPhone ? undefined : 'Coloque o telefone do cliente em "Mais sobre o projeto"'}
             onClick={byWhatsapp}
           >
@@ -665,6 +686,13 @@ function SendFile({ project, file, send }: {
             {busy === 'whatsapp' ? 'Abrindo…' : 'WhatsApp'}
           </button>
         </div>
+      )}
+      {missing.length > 0 && <span className="small muted">Para enviar, {missing.join(' e ')}.</span>}
+      {file && missing.length === 0 && (!hasEmail || !hasPhone) && (
+        <span className="small muted">
+          Para enviar também por {hasEmail ? 'WhatsApp, coloque o telefone' : 'e-mail, coloque o e-mail'} do cliente em
+          "Mais sobre o projeto".
+        </span>
       )}
       {done && <span className="small file-send-done">{done}</span>}
       {error && <span className="error small">{error}</span>}

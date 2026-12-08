@@ -9,6 +9,7 @@ import BriefingDetail from './pages/BriefingDetail';
 import Profile from './pages/Profile';
 import Projects from './pages/Projects';
 import ProjectRedirect from './pages/ProjectRedirect';
+import Calendar from './pages/Calendar';
 import './admin.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -23,6 +24,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route path="perfil" element={<Profile />} />
           <Route path="projetos" element={<Projects />} />
           <Route path="projetos/:id" element={<ProjectRedirect />} />
+          <Route path="calendario" element={<Calendar />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

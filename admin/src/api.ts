@@ -68,6 +68,9 @@ export interface Project {
   telefone: string;
   email: string;
   endereco: string;
+  /** Where the client came from (ORIGINS in src/projects/stages.ts) and who referred them, or what "Outro" was */
+  origem: string;
+  origem_detalhe: string;
   /** Stage id (see src/projects/stages.ts) and when the project entered it */
   etapa: string;
   etapa_desde: string;
@@ -80,10 +83,17 @@ export interface Project {
   notes: string;
 }
 
-export type NewProjectData = Pick<Project, 'nome' | 'cliente' | 'telefone' | 'email' | 'endereco' | 'aprovacao' | 'obra'>;
+export type NewProjectData = Pick<
+  Project,
+  'nome' | 'cliente' | 'telefone' | 'email' | 'endereco' | 'aprovacao' | 'obra' | 'origem' | 'origem_detalhe'
+>;
 
 export type ProjectChanges = Partial<
-  Pick<Project, 'nome' | 'cliente' | 'telefone' | 'email' | 'endereco' | 'etapa' | 'posicao' | 'aprovacao' | 'obra' | 'notes'>
+  Pick<
+    Project,
+    | 'nome' | 'cliente' | 'telefone' | 'email' | 'endereco' | 'etapa' | 'posicao' | 'aprovacao' | 'obra' | 'notes'
+    | 'origem' | 'origem_detalhe'
+  >
 > & {
   /** Replaces the fields of the stages given */
   dados?: Record<string, Record<string, FieldValue>>;
@@ -110,6 +120,58 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) throw new ApiError(response.status);
   return response.json() as Promise<T>;
 }
+
+/** The Google account the calendar is kept in, if any; `configured` false while the Worker has no Google client */
+export interface GoogleStatus {
+  configured: boolean;
+  connected: {
+    email: string;
+    connected_at: string;
+    last_error: string | null;
+    last_error_at: string | null;
+    /** Allowed to show the account's other calendars */
+    can_read: boolean;
+  } | null;
+  calendar: string;
+}
+
+/** One of the Google account's own calendars, and whether the admin shows it */
+export interface GoogleCalendarInfo {
+  id: string;
+  name: string;
+  color: string;
+  primary: boolean;
+  shown: boolean;
+}
+
+/** An event of a shown Google calendar: title and time only, read-only */
+export interface OuterEvent {
+  id: string;
+  calendar: string;
+  color: string;
+  title: string;
+  date: string;
+  /** Last day of an all-day event spanning days */
+  last?: string;
+  time?: string;
+  end?: string;
+  link?: string;
+}
+
+export const google = {
+  status: () => request<GoogleStatus>('/google'),
+  /** A full-page visit: Google asks for the permission and comes back to /calendario */
+  connectUrl: '/api/admin/google/connect',
+  sync: () => request<{ ok: true }>('/google/sync', { method: 'POST' }),
+  calendars: () => request<{ calendars: GoogleCalendarInfo[] }>('/google/calendars').then((r) => r.calendars),
+  setShown: (shown: string[]) =>
+    request<{ calendars: GoogleCalendarInfo[] }>('/google/calendars', { method: 'PUT', body: JSON.stringify({ shown }) }).then(
+      (r) => r.calendars,
+    ),
+  events: (from: string, to: string) =>
+    request<{ events: OuterEvent[] }>(`/google/events?from=${from}&to=${to}`).then((r) => r.events),
+  disconnect: () => request<{ ok: true }>('/google', { method: 'DELETE' }),
+};
 
 export const api = {
   me: () => request<{ email: string; name: string | null }>('/me'),
