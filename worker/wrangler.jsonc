@@ -22,6 +22,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Files attached to projects (e.g. the proposal), under projects/<project id>/<file id>
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "nove-arquivos" }],
   "vars": {
     "MAIL_FROM": "Nove Arquitetura <briefing@9arquitetura.com.br>",
     "MAIL_TO": "9arquitetura@gmail.com",

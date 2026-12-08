@@ -5,11 +5,10 @@ import { briefingPdf } from './pdf';
 import { briefingFilename, inviteEmail } from './email';
 import { sendMail } from './resend';
 import { callName } from '../../src/briefing/contact';
+import { EMAIL_RE, MAX_NOTES, field, json, readJson } from './http';
+import { handleProjects } from './projects';
 import { ALL_QUESTIONS, minutesFor, parseHidden, visibleQuestions } from '../../src/briefing/visibility';
 
-const MAX_NOTES = 20_000;
-const MAX_FIELD = 200;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface BriefingRow {
   id: string;
@@ -28,12 +27,6 @@ interface BriefingRow {
   hidden: string;
   updated_at: string | null;
 }
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
 
 const parseAnswers = (raw: string | null): Answers | null => {
   if (raw === null) return null;
@@ -64,14 +57,6 @@ function newToken(): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_');
 }
 
-const readJson = async (request: Request): Promise<Record<string, unknown> | null> => {
-  try {
-    const body = await request.json();
-    return body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-};
 
 /** The hidden-questions list from a request body: null when invalid or when it hides everything */
 const hiddenFrom = (value: unknown): string[] | null => {
@@ -85,7 +70,6 @@ const PROFILE_KEYS = [
   'animais', 'bar', 'almoca', 'plantas', 'armarios', 'curteVaranda',
 ];
 
-const field = (value: unknown) => (typeof value === 'string' ? value.trim().slice(0, MAX_FIELD) : '');
 
 export async function handleAdmin(request: Request, env: Env, path: string): Promise<Response> {
   const email = await adminEmail(request, env);
@@ -121,6 +105,10 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
         hidden: parseHidden(hidden) ?? [],
       })),
     });
+  }
+
+  if (path === '/projects' || path.startsWith('/projects/')) {
+    return handleProjects(request, env, path.slice('/projects'.length), email);
   }
 
   // Client profile charts: only the answers they count, never names or contacts

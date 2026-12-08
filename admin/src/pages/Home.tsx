@@ -5,15 +5,16 @@ import { Icon, type IconName } from '../icons';
 import { budgetLabel, greetingName, timeAgo } from '../format';
 import { isUnread, statusOf } from '../status';
 import StatusChip from '../StatusChip';
+import { projectFigures } from '../projects';
 
 export default function Home() {
-  const { name, briefings } = useSession();
+  const { name, briefings, projects } = useSession();
   const waiting = briefings.filter((b) => statusOf(b) === 'enviado');
   const fresh = briefings.filter(isUnread);
 
-  // Project figures arrive with the Projetos section; until then those cards show a dash
+  const figures = projectFigures(projects);
   const kpis: { label: string; value: number | null; note: string; icon: IconName; to?: string }[] = [
-    { label: 'Projetos concluídos', value: null, note: 'chega com a seção Projetos', icon: 'check' },
+    { label: 'Projetos concluídos', value: figures.done, note: 'na etapa Conclusão', icon: 'check', to: '/projetos' },
     {
       label: 'Briefings aguardando',
       value: waiting.length,
@@ -21,8 +22,8 @@ export default function Home() {
       icon: 'send',
       to: '/briefings?situacao=enviado',
     },
-    { label: 'Propostas em andamento', value: null, note: 'chega com a seção Projetos', icon: 'inbox' },
-    { label: 'Projetos em andamento', value: null, note: 'chega com a seção Projetos', icon: 'folder' },
+    { label: 'Propostas em andamento', value: figures.proposals, note: 'na etapa Proposta', icon: 'inbox', to: '/projetos' },
+    { label: 'Projetos em andamento', value: figures.ongoing, note: 'do contrato até a obra', icon: 'folder', to: '/projetos' },
   ];
 
   // Latest happenings with briefings, newest first

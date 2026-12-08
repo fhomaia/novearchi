@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { BriefingItem } from './api';
+import type { BriefingItem, Project } from './api';
 
 export interface Session {
   email: string;
@@ -10,6 +10,11 @@ export interface Session {
   patchBriefing: (id: string, item: Partial<BriefingItem> | null) => void;
   /** Loads the list again (after creating a briefing) */
   refresh: () => Promise<void>;
+  projects: Project[];
+  /** Puts a created or changed project in the shared list, or drops it (null, after a delete) */
+  patchProject: (id: string, project: Project | null) => void;
+  /** Opens the new-project form, from the menu or any page */
+  newProject: () => void;
 }
 
 export const SessionContext = createContext<Session | null>(null);
