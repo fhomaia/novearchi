@@ -7,7 +7,7 @@
 // office picks, so free times are visible before booking.
 
 import { json } from './http';
-import { appointmentsOf, type Appointment, type StageData } from '../../src/projects/stages';
+import { appointmentsOf, parseGuests, splitDateTime, type Appointment, type StageData } from '../../src/projects/stages';
 
 const WRITE_SCOPE = 'https://www.googleapis.com/auth/calendar.app.created';
 const READ_SCOPE = 'https://www.googleapis.com/auth/calendar.readonly';
@@ -40,6 +40,20 @@ export interface SyncProject {
   endereco: string;
   dados: string | StageData;
 }
+
+/** An event made in the admin's calendar (table events) */
+export interface SyncEvent {
+  id: string;
+  titulo: string;
+  quando: string;
+  local: string;
+  notas: string;
+  convidados: string;
+  project_id: string | null;
+}
+
+/** Events made in the calendar share google_events with the projects, under this prefix */
+const EVENT_OWNER = 'evento:';
 
 /** Google's addresses; locally they can point at a fake server for tests */
 function urls(env: Env) {
@@ -227,14 +241,23 @@ export async function handleGoogle(request: Request, env: Env, path: string, by:
  * recorded (shown in the admin) and the next change or "Sincronizar agora" tries again.
  */
 export async function syncProject(env: Env, projectId: string, project: SyncProject | null): Promise<void> {
+  await guarded(env, projectId, (row) => syncOne(env, row, projectId, project, null));
+}
+
+/** The same for an event made in the calendar; `event` null means it was deleted */
+export async function syncEvent(env: Env, eventId: string, event: SyncEvent | null): Promise<void> {
+  await guarded(env, eventId, (row) => syncOwner(env, row, `${EVENT_OWNER}${eventId}`, event ? wantedOfEvent(env, event) : new Map(), null));
+}
+
+async function guarded(env: Env, id: string, work: (row: Connection) => Promise<void>): Promise<void> {
   if (!configured(env)) return;
   const row = await connection(env);
   if (!row) return;
   try {
-    await syncOne(env, row, projectId, project, null);
+    await work(row);
     if (row.last_error) await setError(env, null);
   } catch (error) {
-    console.error('google sync failed', { projectId, error: String(error) });
+    console.error('google sync failed', { id, error: String(error) });
     await setError(env, String(error));
   }
 }
@@ -249,11 +272,20 @@ async function syncAll(env: Env): Promise<boolean> {
     const token = await accessToken(env, row);
     const ids = new Set(results.map((p) => p.id));
     for (const project of results) await syncOne(env, row, project.id, project, token);
-    // Events of projects that no longer exist
+    const { results: made } = await env.DB.prepare(
+      'SELECT id, titulo, quando, local, notas, convidados, project_id FROM events',
+    ).all<SyncEvent>();
+    for (const event of made) {
+      ids.add(`${EVENT_OWNER}${event.id}`);
+      await syncOwner(env, row, `${EVENT_OWNER}${event.id}`, wantedOfEvent(env, event), token);
+    }
+    // Events of projects (or calendar events) that no longer exist
     const { results: orphans } = await env.DB.prepare('SELECT DISTINCT project_id FROM google_events').all<{
       project_id: string;
     }>();
-    for (const { project_id } of orphans) if (!ids.has(project_id)) await syncOne(env, row, project_id, null, token);
+    for (const { project_id } of orphans) {
+      if (!ids.has(project_id)) await syncOwner(env, row, project_id, new Map(), token);
+    }
     await setError(env, null);
     return true;
   } catch (error) {
@@ -263,8 +295,10 @@ async function syncAll(env: Env): Promise<boolean> {
   }
 }
 
+type Wanted = Map<string, { body: GoogleEvent; hash: string }>;
+
 async function syncOne(env: Env, row: Connection, projectId: string, project: SyncProject | null, token: string | null) {
-  const wanted = new Map<string, { body: GoogleEvent; hash: string }>();
+  const wanted: Wanted = new Map();
   if (project) {
     const dados = typeof project.dados === 'string' ? (JSON.parse(project.dados || '{}') as StageData) : project.dados;
     for (const a of appointmentsOf({ id: project.id, nome: project.nome, dados })) {
@@ -272,6 +306,25 @@ async function syncOne(env: Env, row: Connection, projectId: string, project: Sy
       wanted.set(`${a.stage}.${a.field}`, { body, hash: JSON.stringify(body) });
     }
   }
+  await syncOwner(env, row, projectId, wanted, token);
+}
+
+function wantedOfEvent(env: Env, event: SyncEvent): Wanted {
+  const { date, time, end } = splitDateTime(event.quando);
+  const link = `${adminLink(env)}/calendario?evento=${event.id}`;
+  const body: GoogleEvent = {
+    summary: event.titulo,
+    description: [event.notas, `No admin: ${link}`].filter(Boolean).join('\n\n'),
+    ...(event.local ? { location: event.local } : {}),
+    ...when(date, time, end),
+    ...attendees(parseGuests(event.convidados)),
+    source: { title: 'Nove Arquitetura · admin', url: link },
+  };
+  return new Map([['evento', { body, hash: JSON.stringify(body) }]]);
+}
+
+/** Brings the Google events of one owner (a project, or a calendar event) in line with `wanted` */
+async function syncOwner(env: Env, row: Connection, projectId: string, wanted: Wanted, token: string | null) {
   const { results: stored } = await env.DB.prepare('SELECT slot, event_id, hash FROM google_events WHERE project_id = ?1')
     .bind(projectId)
     .all<{ slot: string; event_id: string; hash: string }>();
@@ -283,9 +336,11 @@ async function syncOne(env: Env, row: Connection, projectId: string, project: Sy
 
   token ??= await accessToken(env, row);
   const events = `${urls(env).api}/calendars/${encodeURIComponent(row.calendar_id)}/events`;
+  // Guests get Google's invitation, and its notices when the time changes or the event is cancelled
+  const notify = '?sendUpdates=all';
 
   for (const s of stale) {
-    const res = await google(token, `${events}/${encodeURIComponent(s.event_id)}`, 'DELETE');
+    const res = await google(token, `${events}/${encodeURIComponent(s.event_id)}${notify}`, 'DELETE');
     // Already gone in Google (deleted there by hand): fine
     if (!res.ok && res.status !== 404 && res.status !== 410) throw new Error(`delete ${res.status}`);
     await env.DB.prepare('DELETE FROM google_events WHERE project_id = ?1 AND slot = ?2').bind(projectId, s.slot).run();
@@ -293,9 +348,9 @@ async function syncOne(env: Env, row: Connection, projectId: string, project: Sy
 
   for (const [slot, w] of changed) {
     const existing = known.get(slot);
-    let res = existing ? await google(token, `${events}/${encodeURIComponent(existing.event_id)}`, 'PUT', w.body) : null;
+    let res = existing ? await google(token, `${events}/${encodeURIComponent(existing.event_id)}${notify}`, 'PUT', w.body) : null;
     // New, or deleted in Google by hand: made again
-    if (!res || res.status === 404 || res.status === 410) res = await google(token, events, 'POST', w.body);
+    if (!res || res.status === 404 || res.status === 410) res = await google(token, `${events}${notify}`, 'POST', w.body);
     if (!res.ok) throw new Error(`event ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const { id } = (await res.json()) as { id: string };
     await env.DB.prepare(
@@ -314,10 +369,13 @@ interface GoogleEvent {
   start: { date: string } | { dateTime: string; timeZone: string };
   end: { date: string } | { dateTime: string; timeZone: string };
   source: { title: string; url: string };
+  attendees?: { email: string }[];
 }
 
+const attendees = (emails: string[]) => (emails.length ? { attendees: emails.map((email) => ({ email })) } : {});
+
 function eventOf(env: Env, project: SyncProject, a: Appointment): GoogleEvent {
-  const link = `${env.DEV_ADMIN_EMAIL ? 'http://localhost:5174' : `https://${env.ADMIN_HOST}`}/projetos?projeto=${project.id}`;
+  const link = `${adminLink(env)}/projetos?projeto=${project.id}`;
   const description = [
     project.cliente && `Cliente: ${project.cliente}`,
     project.telefone && `Telefone: ${project.telefone}`,
@@ -325,19 +383,26 @@ function eventOf(env: Env, project: SyncProject, a: Appointment): GoogleEvent {
   ]
     .filter(Boolean)
     .join('\n');
-  const when = a.time
-    ? {
-        start: { dateTime: `${a.date}T${a.time}:00`, timeZone: TIME_ZONE },
-        end: { dateTime: addMinutes(a.date, a.time, MEETING_MINUTES), timeZone: TIME_ZONE },
-      }
-    : { start: { date: a.date }, end: { date: addMinutes(a.date, '00:00', 24 * 60).slice(0, 10) } };
   return {
     summary: `${a.title} · ${project.nome}`,
     description,
     ...(project.endereco ? { location: project.endereco } : {}),
-    ...when,
+    ...when(a.date, a.time, a.end),
+    ...attendees(a.guests ?? []),
     source: { title: 'Nove Arquitetura · admin', url: link },
   };
+}
+
+const adminLink = (env: Env) => (env.DEV_ADMIN_EMAIL ? 'http://localhost:5174' : `https://${env.ADMIN_HOST}`);
+
+/** Start and end as Google wants them: a timed one in Brasília (an hour when no end), or a whole day */
+function when(date: string, time?: string, end?: string): Pick<GoogleEvent, 'start' | 'end'> {
+  return time
+    ? {
+        start: { dateTime: `${date}T${time}:00`, timeZone: TIME_ZONE },
+        end: { dateTime: end ? `${date}T${end}:00` : addMinutes(date, time, MEETING_MINUTES), timeZone: TIME_ZONE },
+      }
+    : { start: { date }, end: { date: addMinutes(date, '00:00', 24 * 60).slice(0, 10) } };
 }
 
 /** Wall-clock arithmetic on a local date and time, as YYYY-MM-DDTHH:MM:SS */

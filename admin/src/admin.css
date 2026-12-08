@@ -625,3 +625,93 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
 .google-calendars legend { padding: 0; margin-bottom: 4px; }
 .google-calendar { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .google-calendar span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Day and time of an appointment: the whole row, day picker and time list side by side */
+.datetime-field, .appointment { grid-column: 1 / -1; border: 0; margin: 0; padding: 0; min-width: 0; }
+.datetime-field legend, .appointment legend { padding: 0; margin-bottom: 6px; }
+.datetime-inputs { display: flex; gap: 8px; align-items: center; }
+.datetime-inputs input[type='date'] { flex: 1 1 0; min-width: 0; }
+.datetime-inputs .field-select { flex: 0 0 120px; }
+.datetime-inputs .icon-btn { flex: none; }
+.datetime-spelled { color: var(--ink); }
+.datetime-spelled::first-letter { text-transform: uppercase; }
+.datetime-past { color: var(--orange); font-weight: 600; }
+.datetime-field.is-missing .field-select, .datetime-field.is-missing input { border-color: var(--orange); }
+
+/* Appointment picker: start, end, length, free and taken half hours of the day */
+.appointment { display: flex; flex-direction: column; gap: 8px; }
+.datetime-inputs input[type='time'] { flex: 0 0 110px; min-width: 0; }
+.appointment-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chip-small { padding: 4px 10px; font-size: 12px; }
+.appointment-conflict { color: var(--orange); font-weight: 600; }
+.appointment-allday { color: var(--ink); }
+.appointment-day { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px; background: #fff; border: 1px solid var(--line-soft); }
+.slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 4px; max-height: 196px; overflow-y: auto; }
+.slot { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 5px 0; font: inherit; font-size: 12px; color: var(--ink); cursor: pointer; }
+.slot:hover { border-color: var(--blue); }
+.slot.is-busy { background: var(--line-soft); color: var(--muted); text-decoration: line-through; border-color: transparent; }
+.slot.is-on { background: var(--blue); border-color: var(--blue); color: #fff; text-decoration: none; }
+.slot.is-on.is-busy { background: var(--orange); border-color: var(--orange); }
+.appointment.is-missing input { border-color: var(--orange); }
+.appointment-save:empty { display: none; }
+.appointment-save.is-saved { color: #1f7a3f; font-weight: 600; }
+.appointment-save.is-error { color: var(--orange); }
+.appointment-save.is-idle, .appointment-save.is-saving { color: var(--muted); }
+
+/* Events made in the calendar */
+.kind-evento { --kind: #7a4fb5; --kind-soft: #f1ebf8; }
+button.event { font: inherit; font-size: 12px; border-top: 0; border-right: 0; border-bottom: 0; cursor: pointer; text-align: left; width: 100%; }
+.event.is-open { outline: 2px solid var(--kind); }
+.month-day { cursor: pointer; }
+.month-day:hover { background: #fbf9f8; }
+.month-day.is-picked { box-shadow: inset 0 0 0 2px var(--orange); }
+.event-panel { display: flex; flex-direction: column; gap: 14px; }
+.event-panel-head { display: flex; justify-content: space-between; align-items: center; }
+.event-panel textarea { resize: vertical; }
+.event-panel-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.event-panel-foot > .btn:only-child { margin-left: auto; }
+.event-delete { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.calendar-page .projects-bar { gap: 12px; }
+.calendar-page .projects-bar h1 { margin-right: auto; }
+.upcoming:has(.event-panel) { flex-basis: 400px; }
+.appointment-pending, .unsaved { color: var(--orange-text, #c2410c); font-weight: 600; }
+
+/* Guests of an appointment */
+.appointment-block { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 12px; }
+.guests { display: flex; flex-direction: column; gap: 6px; }
+.guest-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.guest { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 14px; background: #eceefa; color: var(--blue); font-size: 13px; }
+.guest button { display: inline-flex; border: 0; background: none; color: inherit; cursor: pointer; padding: 3px; border-radius: 50%; }
+.guest button:hover { background: rgba(44, 54, 150, .12); }
+.guest-add { display: flex; gap: 8px; }
+.guest-add input { flex: 1; min-width: 0; }
+.guest-suggest { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; }
+.guest-add input, .event-panel textarea {
+  height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+  font: inherit; font-size: 14px; color: var(--ink);
+}
+.event-panel textarea { height: auto; padding: 10px 14px; }
+.guest-add .btn { height: 44px; }
+.upcoming:has(.event-panel) { flex-basis: 440px; }
+.event-panel .datetime-inputs { flex-wrap: wrap; }
+.event-panel .datetime-inputs input[type='date'] { flex: 1 1 100%; }
+.event-panel .datetime-inputs input[type='time'] { flex: 1 1 0; }
+
+/* Steps inside a stage (Proposta: booking, then the proposal) */
+.stage-steps { display: flex; gap: 6px; padding: 4px; border-radius: 14px; background: var(--line-soft); margin-bottom: 14px; }
+.stage-step { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 10px; border: 0; border-radius: 10px; background: none; font: inherit; font-size: 14px; color: var(--muted); cursor: pointer; }
+.stage-step.is-on { background: #fff; color: var(--blue); font-weight: 600; box-shadow: 0 1px 4px rgba(36, 33, 34, .08); }
+.stage-step-number { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; background: var(--line); color: var(--ink); }
+.stage-step.is-on .stage-step-number { background: var(--blue); color: #fff; }
+.appointment-summary { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border-radius: 12px; background: var(--orange-soft); border-left: 3px solid var(--orange); }
+.appointment-summary > svg { color: var(--orange); flex: none; }
+.appointment-summary > span { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.appointment-summary strong { font-weight: 600; color: var(--ink); }
+
+/* In-stage status on cards and in the list */
+.project-status { align-self: flex-start; display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; line-height: 1.4; }
+.project-status.tone-todo { background: var(--orange-soft); color: #b5420f; }
+.project-status.tone-late { background: #fde2dc; color: #b42318; }
+.project-status.tone-info { background: #eceefa; color: var(--blue); }
+.project-status.tone-done { background: #e6f2ea; color: #1f7a3f; }

@@ -8,6 +8,7 @@ import { callName } from '../../src/briefing/contact';
 import { EMAIL_RE, MAX_NOTES, field, json, readJson } from './http';
 import { handleProjects } from './projects';
 import { handleGoogle } from './google';
+import { handleEvents } from './events';
 import { ALL_QUESTIONS, minutesFor, parseHidden, visibleQuestions } from '../../src/briefing/visibility';
 
 
@@ -106,6 +107,10 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
         hidden: parseHidden(hidden) ?? [],
       })),
     });
+  }
+
+  if (path === '/events' || path.startsWith('/events/')) {
+    return handleEvents(request, env, path.slice('/events'.length), email);
   }
 
   if (path === '/google' || path.startsWith('/google/')) {

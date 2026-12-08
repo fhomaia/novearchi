@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { accessName, api, ApiError, LOGOUT_URL, type BriefingItem, type Project } from './api';
+import { accessName, api, ApiError, events as eventsApi, LOGOUT_URL, type BriefingItem, type CalendarEvent, type Project } from './api';
 import NewProject from './NewProject';
 import { SessionContext, type Session } from './session';
 import { Icon } from './icons';
@@ -8,16 +8,16 @@ import { timeAgo } from './format';
 import { isUnread } from './status';
 import logo from '../../src/assets/logo_9arq_vert_rgb_azul_pos_final_pc-removebg-preview.png';
 
-type Loaded = Pick<Session, 'email' | 'name' | 'briefings' | 'projects'>;
+type Loaded = Pick<Session, 'email' | 'name' | 'briefings' | 'projects' | 'events'>;
 
 export default function Layout() {
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    Promise.all([api.me(), api.briefings(), api.projects(), accessName()])
-      .then(([me, briefings, projects, name]) =>
-        setData({ email: me.email, name: name ?? me.name ?? me.email.split('@')[0], briefings, projects }),
+    Promise.all([api.me(), api.briefings(), api.projects(), eventsApi.list(), accessName()])
+      .then(([me, briefings, projects, events, name]) =>
+        setData({ email: me.email, name: name ?? me.name ?? me.email.split('@')[0], briefings, projects, events }),
       )
       .catch((e) => {
         if (e instanceof ApiError && e.status === 401) window.location.assign('/login');
@@ -49,12 +49,20 @@ export default function Layout() {
     });
   }, []);
 
+  const patchEvent = useCallback((id: string, event: CalendarEvent | null) => {
+    setData((d) => {
+      if (!d) return d;
+      const others = d.events.filter((e) => e.id !== id);
+      return { ...d, events: event ? [...others, event].sort((a, b) => a.quando.localeCompare(b.quando)) : others };
+    });
+  }, []);
+
   const [creatingProject, setCreatingProject] = useState(false);
   const newProject = useCallback(() => setCreatingProject(true), []);
 
   const session = useMemo(
-    () => data && { ...data, patchBriefing, refresh, patchProject, newProject },
-    [data, patchBriefing, refresh, patchProject, newProject],
+    () => data && { ...data, patchBriefing, refresh, patchProject, newProject, patchEvent },
+    [data, patchBriefing, refresh, patchProject, newProject, patchEvent],
   );
 
   if (error) {

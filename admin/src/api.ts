@@ -121,6 +121,33 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** An event made in the calendar, apart from the projects' appointments */
+export interface CalendarEvent {
+  id: string;
+  created_at: string;
+  updated_at: string | null;
+  created_by: string;
+  titulo: string;
+  /** 2026-12-10T15:30/17:00, or 2026-12-10 for a whole day */
+  quando: string;
+  local: string;
+  notas: string;
+  /** Emails invited, comma-separated */
+  convidados: string;
+  project_id: string | null;
+}
+
+export type EventData = Pick<CalendarEvent, 'titulo' | 'quando' | 'local' | 'notas' | 'convidados' | 'project_id'>;
+
+export const events = {
+  list: () => request<{ events: CalendarEvent[] }>('/events').then((r) => r.events),
+  create: (data: EventData) =>
+    request<{ event: CalendarEvent }>('/events', { method: 'POST', body: JSON.stringify(data) }).then((r) => r.event),
+  update: (id: string, data: Partial<EventData>) =>
+    request<{ event: CalendarEvent }>(`/events/${id}`, { method: 'PATCH', body: JSON.stringify(data) }).then((r) => r.event),
+  remove: (id: string) => request<{ ok: true }>(`/events/${id}`, { method: 'DELETE' }),
+};
+
 /** The Google account the calendar is kept in, if any; `configured` false while the Worker has no Google client */
 export interface GoogleStatus {
   configured: boolean;
