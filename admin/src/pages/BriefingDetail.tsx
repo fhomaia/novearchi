@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { useAutosave } from '../autosave';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, pdfUrl, type Briefing, type BriefingChanges } from '../api';
 import { useSession } from '../session';
@@ -228,18 +229,22 @@ function Answers({ answers, hidden }: { answers: NonNullable<Briefing['answers']
 function QuestionsPanel({ hidden, onSave }: { hidden: string[]; onSave: (hidden: string[]) => Promise<unknown> }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(hidden);
+  const [base, setBase] = useState(() => JSON.stringify(hidden));
   const [state, setState] = useState<Saving>('idle');
 
-  const submit = async () => {
+  // Each question turned on or off is saved by itself
+  const save = async () => {
+    const sent = draft;
     setState('saving');
     try {
-      await onSave(draft);
-      setState('idle');
-      setEditing(false);
+      await onSave(sent);
+      setBase(JSON.stringify(sent));
+      setState('saved');
     } catch {
       setState('error');
     }
   };
+  const flush = useAutosave(JSON.stringify(draft), JSON.stringify(draft) !== base, save);
 
   return (
     <section className="panel">
@@ -258,21 +263,21 @@ function QuestionsPanel({ hidden, onSave }: { hidden: string[]; onSave: (hidden:
             O cliente vê a mudança ao abrir o link. Se ele já começou a responder, as respostas dadas ficam salvas.
           </p>
           <QuestionPicker hidden={draft} onChange={setDraft} />
-          {state === 'error' && <p className="error small">Não foi possível salvar. Tente de novo.</p>}
-          <div className="modal-actions">
+          <div className="notes-foot">
+            <span className="status-line small" role="status">
+              {state === 'saving' && 'Salvando…'}
+              {state === 'saved' && JSON.stringify(draft) === base && 'Salvo'}
+              {state === 'error' && <span className="error">Não foi possível salvar. Tente de novo.</span>}
+            </span>
             <button
               type="button"
               className="btn btn-outline btn-compact"
-              onClick={() => {
-                setDraft(hidden);
+              onClick={async () => {
+                await flush();
                 setEditing(false);
-                setState('idle');
               }}
             >
-              Cancelar
-            </button>
-            <button type="button" className="btn btn-orange btn-compact" disabled={state === 'saving'} onClick={submit}>
-              {state === 'saving' ? 'Salvando…' : 'Salvar perguntas'}
+              Concluir
             </button>
           </div>
         </>
@@ -419,18 +424,28 @@ function ContactForm({ briefing, onSave }: { briefing: Briefing; onSave: (c: Bri
   const [telefone, setTelefone] = useState(briefing.telefone);
   const [email, setEmail] = useState(briefing.email);
   const [state, setState] = useState<Saving>('idle');
-  const changed =
-    nome !== briefing.nome || saudacao !== briefing.saudacao || telefone !== briefing.telefone || email !== briefing.email;
+  const form = JSON.stringify({ nome, saudacao, telefone, email });
+  // What was last sent (the server may tidy it)
+  const [base, setBase] = useState(form);
+  const changed = form !== base;
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const save = async () => {
+    const sent = form;
+    // A briefing needs a name: nothing is saved while it is empty
+    if (!nome.trim()) return;
     setState('saving');
     try {
-      await onSave({ nome, saudacao, telefone, email });
+      await onSave(JSON.parse(sent));
+      setBase(sent);
       setState('saved');
     } catch {
       setState('error');
     }
+  };
+  const flush = useAutosave(form, changed, save);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void flush();
   };
 
   return (
@@ -460,12 +475,10 @@ function ContactForm({ briefing, onSave }: { briefing: Briefing; onSave: (c: Bri
       <div className="notes-foot">
         <span className="status-line" role="status">
           {state === 'saving' && 'Salvando…'}
-          {state === 'saved' && !changed && 'Contato salvo.'}
-          {state === 'error' && <span className="error">Confira o e-mail e deixe telefone ou e-mail.</span>}
+          {state === 'saved' && !changed && 'Salvo'}
+          {!nome.trim() && <span className="error">Dê um nome.</span>}
+          {state === 'error' && <span className="error">Não foi possível salvar: confira o e-mail e deixe telefone ou e-mail.</span>}
         </span>
-        <button type="submit" className="btn btn-orange btn-compact" disabled={!changed || state === 'saving'}>
-          Salvar
-        </button>
       </div>
     </form>
   );

@@ -100,7 +100,19 @@ export async function handleGoogle(request: Request, env: Env, path: string, by:
       calendar: CALENDAR_NAME,
     });
   }
+  // Invitations sent by hand, and sending one: {owner: project or calendar event id, slot, evento?}
+  if (path === '/convites' && request.method === 'GET') {
+    return json({ invites: configured(env) ? await inviteViews(env) : [] });
+  }
   if (!configured(env)) return json({ error: 'google_not_configured' }, 400);
+
+  if (path === '/convites' && request.method === 'POST') {
+    const body = (await request.json().catch(() => null)) as { owner?: unknown; slot?: unknown; evento?: unknown } | null;
+    const id = typeof body?.owner === 'string' && /^[0-9a-f-]{36}$/.test(body.owner) ? body.owner : null;
+    const slot = typeof body?.slot === 'string' && /^[a-z_]+(\.[a-z_]+)?$/.test(body.slot) ? body.slot : null;
+    if (!id || !slot) return json({ error: 'invalid' }, 400);
+    return sendInvite(env, body?.evento ? `${EVENT_OWNER}${id}` : id, slot, by);
+  }
 
   if (path === '/connect' && request.method === 'GET') {
     const query = new URLSearchParams({
@@ -249,7 +261,9 @@ export async function syncProject(env: Env, projectId: string, project: SyncProj
 
 /** The same for an event made in the calendar; `event` null means it was deleted */
 export async function syncEvent(env: Env, eventId: string, event: SyncEvent | null): Promise<void> {
-  await guarded(env, eventId, (row) => syncOwner(env, row, `${EVENT_OWNER}${eventId}`, event ? wantedOfEvent(env, event) : new Map(), null));
+  await guarded(env, eventId, (row) =>
+    syncOwner(env, row, `${EVENT_OWNER}${eventId}`, event ? wantedOfEvent(env, event) : new Map(), null),
+  );
 }
 
 async function guarded(env: Env, id: string, work: (row: Connection) => Promise<void>): Promise<void> {
@@ -298,18 +312,26 @@ async function syncAll(env: Env): Promise<boolean> {
   }
 }
 
-type Wanted = Map<string, { body: GoogleEvent; hash: string }>;
+/** The events an owner (a project, or a calendar event) wants in Google, each with its guests: by slot */
+type Wanted = Map<string, GoogleEvent>;
+
+/** What guests were told: the time and the guests of the event as invited */
+type Snapshot = Pick<GoogleEvent, 'start' | 'end'> & { attendees: { email: string }[] };
+
+const snapshotOf = (body: GoogleEvent): Snapshot => ({ start: body.start, end: body.end, attendees: body.attendees ?? [] });
+
+function wantedOfProject(env: Env, project: SyncProject | null): Wanted {
+  const wanted: Wanted = new Map();
+  if (!project) return wanted;
+  const dados = typeof project.dados === 'string' ? (JSON.parse(project.dados || '{}') as StageData) : project.dados;
+  for (const a of appointmentsOf({ id: project.id, nome: project.nome, dados, aprovacao: project.aprovacao, obra: project.obra })) {
+    wanted.set(`${a.stage}.${a.field}`, eventOf(env, project, a));
+  }
+  return wanted;
+}
 
 async function syncOne(env: Env, row: Connection, projectId: string, project: SyncProject | null, token: string | null) {
-  const wanted: Wanted = new Map();
-  if (project) {
-    const dados = typeof project.dados === 'string' ? (JSON.parse(project.dados || '{}') as StageData) : project.dados;
-    for (const a of appointmentsOf({ id: project.id, nome: project.nome, dados, aprovacao: project.aprovacao, obra: project.obra })) {
-      const body = eventOf(env, project, a);
-      wanted.set(`${a.stage}.${a.field}`, { body, hash: JSON.stringify(body) });
-    }
-  }
-  await syncOwner(env, row, projectId, wanted, token);
+  await syncOwner(env, row, projectId, wantedOfProject(env, project), token);
 }
 
 function wantedOfEvent(env: Env, event: SyncEvent): Wanted {
@@ -323,46 +345,179 @@ function wantedOfEvent(env: Env, event: SyncEvent): Wanted {
     ...attendees(parseGuests(event.convidados)),
     source: { title: 'Nove Arquitetura · admin', url: link },
   };
-  return new Map([['evento', { body, hash: JSON.stringify(body) }]]);
+  return new Map([['evento', body]]);
 }
 
-/** Brings the Google events of one owner (a project, or a calendar event) in line with `wanted` */
-async function syncOwner(env: Env, row: Connection, projectId: string, wanted: Wanted, token: string | null) {
+/** What an owner wants in Google, read again from the database (null: the owner is gone) */
+async function wantedOf(env: Env, owner: string): Promise<Wanted | null> {
+  if (owner.startsWith(EVENT_OWNER)) {
+    const event = await env.DB.prepare('SELECT id, titulo, quando, local, notas, convidados, project_id FROM events WHERE id = ?1')
+      .bind(owner.slice(EVENT_OWNER.length))
+      .first<SyncEvent>();
+    return event ? wantedOfEvent(env, event) : null;
+  }
+  const project = await env.DB.prepare('SELECT id, nome, cliente, telefone, endereco, dados, aprovacao, obra FROM projects WHERE id = ?1')
+    .bind(owner)
+    .first<SyncProject>();
+  return project ? wantedOfProject(env, project) : null;
+}
+
+/**
+ * The invitations an owner sent, by slot. Events put in Google before invitations were sent by hand
+ * already have their guests: those count as invited as they are (their stored body says so).
+ */
+async function invitesOf(env: Env, owner: string, stored: { slot: string; hash: string }[]): Promise<Map<string, Snapshot>> {
+  const { results } = await env.DB.prepare('SELECT slot, snapshot FROM invites WHERE owner = ?1')
+    .bind(owner)
+    .all<{ slot: string; snapshot: string }>();
+  const invites = new Map(results.map((r) => [r.slot, JSON.parse(r.snapshot) as Snapshot]));
+  for (const s of stored) {
+    if (invites.has(s.slot)) continue;
+    let body: GoogleEvent | null = null;
+    try {
+      body = JSON.parse(s.hash) as GoogleEvent;
+    } catch {
+      continue;
+    }
+    if (!body.attendees?.length) continue;
+    const snapshot = snapshotOf(body);
+    invites.set(s.slot, snapshot);
+    await env.DB.prepare('INSERT OR IGNORE INTO invites (owner, slot, snapshot, sent_at, sent_by) VALUES (?1, ?2, ?3, ?4, ?5)')
+      .bind(owner, s.slot, JSON.stringify(snapshot), new Date().toISOString(), '')
+      .run();
+  }
+  return invites;
+}
+
+/**
+ * Brings the Google events of one owner (a project, or a calendar event) in line with `wanted`.
+ * Nobody is emailed but for the slots in `notify` (an invitation sent by hand) and the cancellation of
+ * an invited event: an event not invited goes without guests, an invited one keeps the time and guests
+ * of its invitation (what they were told) until the next one is sent.
+ */
+async function syncOwner(env: Env, row: Connection, owner: string, full: Wanted, token: string | null, notify = new Set<string>()) {
   const { results: stored } = await env.DB.prepare('SELECT slot, event_id, hash FROM google_events WHERE project_id = ?1')
-    .bind(projectId)
+    .bind(owner)
     .all<{ slot: string; event_id: string; hash: string }>();
+  const invites = await invitesOf(env, owner, stored);
+  const wanted = new Map<string, { body: GoogleEvent; hash: string }>();
+  for (const [slot, body] of full) {
+    const invite = invites.get(slot);
+    const { attendees: _guests, ...rest } = body;
+    const sent: GoogleEvent = invite ? { ...rest, ...invite } : rest;
+    wanted.set(slot, { body: sent, hash: JSON.stringify(sent) });
+  }
+  // Invitations of appointments that are gone
+  for (const slot of invites.keys()) {
+    if (!full.has(slot) && !stored.some((s) => s.slot === slot)) {
+      await env.DB.prepare('DELETE FROM invites WHERE owner = ?1 AND slot = ?2').bind(owner, slot).run();
+    }
+  }
   const known = new Map(stored.map((s) => [s.slot, s]));
   const stale = stored.filter((s) => !wanted.has(s.slot));
-  const changed = [...wanted].filter(([slot, w]) => known.get(slot)?.hash !== w.hash);
+  const changed = [...wanted].filter(([slot, w]) => notify.has(slot) || known.get(slot)?.hash !== w.hash);
   // Nothing to tell Google: no token asked for
   if (!stale.length && !changed.length) return;
 
   token ??= await accessToken(env, row);
   const events = `${urls(env).api}/calendars/${encodeURIComponent(row.calendar_id)}/events`;
-  // Guests get Google's invitation, and its notices when the time changes or the event is cancelled
-  const notify = '?sendUpdates=all';
+  const quiet = '?sendUpdates=none';
+  const loud = '?sendUpdates=all';
 
   for (const s of stale) {
-    const res = await google(token, `${events}/${encodeURIComponent(s.event_id)}${notify}`, 'DELETE');
+    // Invited guests are told it was cancelled
+    const mode = invites.get(s.slot)?.attendees.length ? loud : quiet;
+    const res = await google(token, `${events}/${encodeURIComponent(s.event_id)}${mode}`, 'DELETE');
     // Already gone in Google (deleted there by hand): fine
     if (!res.ok && res.status !== 404 && res.status !== 410) throw new Error(`delete ${res.status}`);
-    await env.DB.prepare('DELETE FROM google_events WHERE project_id = ?1 AND slot = ?2').bind(projectId, s.slot).run();
+    await env.DB.prepare('DELETE FROM google_events WHERE project_id = ?1 AND slot = ?2').bind(owner, s.slot).run();
+    await env.DB.prepare('DELETE FROM invites WHERE owner = ?1 AND slot = ?2').bind(owner, s.slot).run();
   }
 
   for (const [slot, w] of changed) {
+    const mode = notify.has(slot) ? loud : quiet;
     const existing = known.get(slot);
-    let res = existing ? await google(token, `${events}/${encodeURIComponent(existing.event_id)}${notify}`, 'PUT', w.body) : null;
+    let res = existing ? await google(token, `${events}/${encodeURIComponent(existing.event_id)}${mode}`, 'PUT', w.body) : null;
     // New, or deleted in Google by hand: made again
-    if (!res || res.status === 404 || res.status === 410) res = await google(token, `${events}${notify}`, 'POST', w.body);
+    if (!res || res.status === 404 || res.status === 410) res = await google(token, `${events}${mode}`, 'POST', w.body);
     if (!res.ok) throw new Error(`event ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const { id } = (await res.json()) as { id: string };
     await env.DB.prepare(
       `INSERT INTO google_events (project_id, slot, event_id, hash) VALUES (?1, ?2, ?3, ?4)
        ON CONFLICT (project_id, slot) DO UPDATE SET event_id = ?3, hash = ?4`,
     )
-      .bind(projectId, slot, id, w.hash)
+      .bind(owner, slot, id, w.hash)
       .run();
   }
+}
+
+/** An invitation as the admin shows it */
+export interface InviteView {
+  /** Project id, or the calendar event's id */
+  owner: string;
+  /** stage.field of a project's appointment, or "evento" */
+  slot: string;
+  sent_at: string;
+  /** Who was invited */
+  guests: string[];
+  /** The time or the guests changed after it was sent: an update is due */
+  outdated: boolean;
+}
+
+/** Every invitation sent, and whether it still says what the appointment says */
+async function inviteViews(env: Env): Promise<InviteView[]> {
+  const { results } = await env.DB.prepare('SELECT owner, slot, snapshot, sent_at FROM invites').all<{
+    owner: string;
+    slot: string;
+    snapshot: string;
+    sent_at: string;
+  }>();
+  const cache = new Map<string, Wanted | null>();
+  const views: InviteView[] = [];
+  for (const r of results) {
+    if (!cache.has(r.owner)) cache.set(r.owner, await wantedOf(env, r.owner));
+    const body = cache.get(r.owner)?.get(r.slot);
+    if (!body) continue;
+    const snapshot = JSON.parse(r.snapshot) as Snapshot;
+    views.push({
+      owner: r.owner.startsWith(EVENT_OWNER) ? r.owner.slice(EVENT_OWNER.length) : r.owner,
+      slot: r.slot,
+      sent_at: r.sent_at,
+      guests: snapshot.attendees.map((a) => a.email),
+      outdated: JSON.stringify(snapshotOf(body)) !== JSON.stringify(snapshot),
+    });
+  }
+  return views;
+}
+
+/**
+ * Sends Google's invitation (or its update) for one appointment: its guests are emailed, and the event
+ * takes the appointment's time and guests as they are now
+ */
+async function sendInvite(env: Env, owner: string, slot: string, by: string): Promise<Response> {
+  const row = await connection(env);
+  if (!row) return json({ error: 'google_not_connected' }, 409);
+  const wanted = await wantedOf(env, owner);
+  const body = wanted?.get(slot);
+  if (!wanted || !body) return json({ error: 'not_found' }, 404);
+  const had = await env.DB.prepare('SELECT 1 FROM invites WHERE owner = ?1 AND slot = ?2').bind(owner, slot).first();
+  if (!body.attendees?.length && !had) return json({ error: 'no_guests' }, 400);
+  await env.DB.prepare(
+    `INSERT INTO invites (owner, slot, snapshot, sent_at, sent_by) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT (owner, slot) DO UPDATE SET snapshot = ?3, sent_at = ?4, sent_by = ?5`,
+  )
+    .bind(owner, slot, JSON.stringify(snapshotOf(body)), new Date().toISOString(), by)
+    .run();
+  try {
+    await syncOwner(env, row, owner, wanted, null, new Set([slot]));
+    if (row.last_error) await setError(env, null);
+  } catch (error) {
+    console.error('google invite failed', { owner, slot, error: String(error) });
+    await setError(env, String(error));
+    return json({ error: 'google_failed' }, 502);
+  }
+  console.log('google invite sent', { owner, slot, by });
+  return json({ invites: await inviteViews(env) });
 }
 
 interface GoogleEvent {

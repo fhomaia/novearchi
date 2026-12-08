@@ -100,6 +100,9 @@ export const STAGES: readonly Stage[] = [
         type: 'file',
         send: { what: 'a proposta', title: 'Proposta', dateField: 'enviada' },
       },
+      // The client's answer, set by the "aceita" / "recusada" buttons (which also move the project)
+      { id: 'resultado', label: 'Resposta do cliente', type: 'select', options: ['aceita', 'recusada'], hidden: true },
+      { id: 'respondida', label: 'Respondida em', type: 'date', hidden: true },
     ],
   },
   {

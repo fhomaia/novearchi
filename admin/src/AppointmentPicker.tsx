@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from './icons';
 import { splitDateTime } from '../../src/projects/stages';
+import DateInput from './DateInput';
 import { addDays, googleStatus, toHHMM, toMinutes, useBusy, type Busy } from './busy';
 
 /** Half-hour starts shown for the chosen day: early morning to late night, no office hours */
@@ -50,7 +51,7 @@ export default function AppointmentPicker({ label, value, missing, pending, onCh
   label: string;
   value: string;
   missing: boolean;
-  /** Changed and not saved yet: says that "Salvar" puts it in the calendar */
+  /** Changed and not saved yet: says it is going to the calendar */
   pending?: boolean;
   onChange: (value: string) => void;
   /** The appointment being edited, left out of the busy times ("project.stage.field" or "evento:<id>") */
@@ -122,7 +123,7 @@ export default function AppointmentPicker({ label, value, missing, pending, onCh
       <legend className={legend ? undefined : 'visually-hidden'}>{label}</legend>
 
       <div className="datetime-inputs">
-        <input type="date" aria-label={`${label}: dia`} value={date} onChange={(e) => put(e.target.value, time, duration)} />
+        <DateInput label={`${label}: dia`} value={date} onChange={(d) => put(d, time, duration)} />
         <input
           type="time"
           aria-label={`${label}: início`}
@@ -189,8 +190,8 @@ export default function AppointmentPicker({ label, value, missing, pending, onCh
       {pending && !missing && (
         <span className="small appointment-pending" role="status">
           {value === ''
-            ? `Clique em Salvar para tirar da agenda${linked ? ' e do Google Agenda' : ''}.`
-            : `Clique em Salvar para agendar${linked ? ' e enviar ao Google Agenda' : ''}.`}
+            ? `Saindo da agenda${linked ? ' e do Google Agenda' : ''}…`
+            : `Indo para a agenda${linked ? ' e o Google Agenda (sem avisar os convidados)' : ''}…`}
         </span>
       )}
       {conflicts.length > 0 && (

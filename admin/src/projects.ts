@@ -53,9 +53,11 @@ export const stageTitle = (id: string) => stageOf(id)?.title ?? id;
 
 /** Counts for the home page cards */
 export function projectFigures(projects: Project[]) {
+  // A refused proposal ends the project in Conclusão, but it is neither done nor ongoing
+  const refused = projects.filter((p) => p.dados.proposta?.resultado === 'recusada' && p.etapa === 'conclusao').length;
   const proposals = projects.filter((p) => p.etapa === 'proposta').length;
-  const done = projects.filter((p) => p.etapa === 'conclusao').length;
-  return { proposals, done, ongoing: projects.length - proposals - done };
+  const done = projects.filter((p) => p.etapa === 'conclusao').length - refused;
+  return { proposals, done, ongoing: projects.length - proposals - done - refused };
 }
 
 export { STAGES };
@@ -138,6 +140,10 @@ export function stageStatus(project: Project, signature?: Signature): StageStatu
       return { text: 'Definir início', tone: 'todo' };
     }
     case 'conclusao':
+      if (project.dados.proposta?.resultado === 'recusada') {
+        const on = String(project.dados.proposta?.respondida ?? '');
+        return { text: on ? `Encerrado em ${dayMonth(on)}` : 'Encerrado', tone: 'info' };
+      }
       return str('concluido')
         ? { text: `Concluído em ${dayMonth(str('concluido'))}`, tone: 'done' }
         : { text: 'Concluir', tone: 'todo' };

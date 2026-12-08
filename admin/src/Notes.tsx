@@ -1,8 +1,9 @@
 import { useId, useState } from 'react';
+import { useAutosave } from './autosave';
 
 type Saving = 'idle' | 'saving' | 'saved' | 'error';
 
-/** Free notes of a briefing or project, saved with a button */
+/** Free notes of a briefing or project, saved by themselves */
 export default function Notes({ initial, onSave, placeholder = 'Conversas, combinados, próximos passos…' }: {
   initial: string;
   onSave: (notes: string) => Promise<unknown>;
@@ -15,15 +16,17 @@ export default function Notes({ initial, onSave, placeholder = 'Conversas, combi
   const changed = notes !== saved;
 
   const save = async () => {
+    const text = notes;
     setState('saving');
     try {
-      await onSave(notes);
-      setSaved(notes);
+      await onSave(text);
+      setSaved(text);
       setState('saved');
     } catch {
       setState('error');
     }
   };
+  useAutosave(notes, changed, save);
 
   return (
     <section className="panel">
@@ -44,17 +47,9 @@ export default function Notes({ initial, onSave, placeholder = 'Conversas, combi
       <div className="notes-foot">
         <span className="status-line" role="status">
           {state === 'saving' && 'Salvando…'}
-          {state === 'saved' && !changed && 'Anotações salvas.'}
-          {state === 'error' && <span className="error">Não foi possível salvar.</span>}
+          {state === 'saved' && !changed && 'Salvo'}
+          {state === 'error' && <span className="error">Não foi possível salvar. Tente de novo.</span>}
         </span>
-        <button
-          type="button"
-          className="btn btn-orange btn-compact"
-          disabled={!changed || state === 'saving'}
-          onClick={save}
-        >
-          Salvar
-        </button>
       </div>
     </section>
   );

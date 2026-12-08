@@ -274,6 +274,7 @@ function Card({ project, open, onOpen, dragging, onDragStart, onDragOver }: {
       }}
     >
       <strong className="project-card-name">{project.nome}</strong>
+      <AnswerTag project={project} />
       {project.cliente && (
         <span className="project-card-line">
           <Icon name="user" size={14} />
@@ -289,13 +290,60 @@ function Card({ project, open, onOpen, dragging, onDragStart, onDragOver }: {
   );
 }
 
+const GROUP_KEY = 'nove.projetos.agrupar';
+
 function List({ projects, openId, onOpen }: { projects: Project[]; openId: string | null; onOpen: (id: string) => void }) {
   const order = new Map(STAGES.map((s, i) => [s.id, i]));
   const rows = [...projects].sort(
     (a, b) => (order.get(a.etapa) ?? 0) - (order.get(b.etapa) ?? 0) || a.posicao - b.posicao,
   );
+  // Grouped by stage (remembered on this computer), each group folding on its heading
+  const [grouped, setGrouped] = useState(() => localStorage.getItem(GROUP_KEY) === '1');
+  const [folded, setFolded] = useState<string[]>([]);
+  const group = (on: boolean) => {
+    setGrouped(on);
+    localStorage.setItem(GROUP_KEY, on ? '1' : '0');
+  };
+  const groups = STAGES.map((s) => ({ stage: s, rows: rows.filter((p) => p.etapa === s.id) })).filter((g) => g.rows.length);
+  const columns = grouped ? 5 : 6;
+
+  const row = (p: Project) => (
+    <tr key={p.id} className={`row${openId === p.id ? ' is-open' : ''}`} onClick={() => onOpen(p.id)}>
+      <td>
+        <button
+          type="button"
+          className="row-name link-plain"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen(p.id);
+          }}
+        >
+          {p.nome}
+        </button>
+        <div className="muted small">{p.cliente || '—'}</div>
+      </td>
+      {!grouped && (
+        <td>
+          <span className="stage-chip">{stageTitle(p.etapa)}</span>
+        </td>
+      )}
+      <td className="nowrap">{daysLabel(daysInStage(p))}</td>
+      <td>
+        <StatusPill project={p} /> <AnswerTag project={p} />
+      </td>
+      <td className="nowrap">{p.telefone || '—'}</td>
+      <td className="muted">{p.endereco || '—'}</td>
+    </tr>
+  );
+
   return (
     <section className="panel table-panel">
+      <div className="table-tools">
+        <label className="check-field">
+          <input type="checkbox" checked={grouped} onChange={(e) => group(e.target.checked)} />
+          Agrupar por etapa
+        </label>
+      </div>
       {rows.length === 0 ? (
         <p className="empty">Nenhum projeto com essa busca.</p>
       ) : (
@@ -304,34 +352,40 @@ function List({ projects, openId, onOpen }: { projects: Project[]; openId: strin
             <thead>
               <tr>
                 <th>Projeto</th>
-                <th>Etapa</th>
+                {!grouped && <th>Etapa</th>}
                 <th>Na etapa</th>
                 <th>Situação</th>
                 <th>Telefone</th>
                 <th>Endereço</th>
               </tr>
             </thead>
-            <tbody>
-              {rows.map((p) => (
-                <tr key={p.id} className={`row${openId === p.id ? ' is-open' : ''}`} onClick={() => onOpen(p.id)}>
-                  <td>
-                    <button type="button" className="row-name link-plain" onClick={(e) => { e.stopPropagation(); onOpen(p.id); }}>
-                      {p.nome}
-                    </button>
-                    <div className="muted small">{p.cliente || '—'}</div>
-                  </td>
-                  <td>
-                    <span className="stage-chip">{stageTitle(p.etapa)}</span>
-                  </td>
-                  <td className="nowrap">{daysLabel(daysInStage(p))}</td>
-                  <td>
-                    <StatusPill project={p} />
-                  </td>
-                  <td className="nowrap">{p.telefone || '—'}</td>
-                  <td className="muted">{p.endereco || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
+            {grouped ? (
+              groups.map(({ stage, rows: inStage }) => {
+                const open = !folded.includes(stage.id);
+                return (
+                  <tbody key={stage.id} className="table-group">
+                    <tr className="table-group-head">
+                      <th colSpan={columns}>
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          onClick={() =>
+                            setFolded((f) => (open ? [...f, stage.id] : f.filter((id) => id !== stage.id)))
+                          }
+                        >
+                          <Icon name="chevron" size={14} />
+                          {stage.title}
+                          <span className="board-count">{inStage.length}</span>
+                        </button>
+                      </th>
+                    </tr>
+                    {open && inStage.map(row)}
+                  </tbody>
+                );
+              })
+            ) : (
+              <tbody>{rows.map(row)}</tbody>
+            )}
           </table>
         </div>
       )}
@@ -341,6 +395,18 @@ function List({ projects, openId, onOpen }: { projects: Project[]; openId: strin
         </span>
       </div>
     </section>
+  );
+}
+
+/** The proposal's answer, as a tag on the card */
+function AnswerTag({ project }: { project: Project }) {
+  const answer = project.dados.proposta?.resultado;
+  if (answer !== 'aceita' && answer !== 'recusada') return null;
+  return (
+    <span className={`answer-tag is-${answer}`}>
+      <Icon name={answer === 'aceita' ? 'check' : 'close'} size={12} />
+      Proposta {answer}
+    </span>
   );
 }
 

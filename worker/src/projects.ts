@@ -169,6 +169,16 @@ export async function handleProjects(request: Request, env: Env, path: string, b
       }
       next.dados = JSON.stringify(merged);
     }
+    // Back to Proposta (arrows, the list, the board): the client's answer is undone
+    if (next.etapa === 'proposta' && row.etapa !== 'proposta') {
+      const dados = parseData(next.dados);
+      if (dados.proposta && ('resultado' in dados.proposta || 'respondida' in dados.proposta)) {
+        const { resultado: _answer, respondida: _on, ...rest } = dados.proposta;
+        if (Object.keys(rest).length) dados.proposta = rest;
+        else delete dados.proposta;
+        next.dados = JSON.stringify(dados);
+      }
+    }
     next.updated_at = now;
 
     await env.DB.prepare(
