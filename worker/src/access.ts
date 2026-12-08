@@ -72,7 +72,7 @@ async function verifiedEmail(token: string, env: Env): Promise<string | null> {
   return claims.email?.toLowerCase() ?? null;
 }
 
-const allowedEmails = (env: Env) =>
+export const allowedEmails = (env: Env) =>
   (env.ADMIN_EMAILS ?? '')
     .split(',')
     .map((e) => e.trim().toLowerCase())

@@ -18,7 +18,8 @@ export default function EventPanel({ event, day, onClose }: {
   day: string | null;
   onClose: () => void;
 }) {
-  const { projects, patchEvent } = useSession();
+  const { projects, patchEvent, team } = useSession();
+  const maker = event ? team.find((t) => t.email === event.created_by) : undefined;
   const initial = event?.quando ?? (day ? `${day}T/` : '');
   const [titulo, setTitulo] = useState(event?.titulo ?? '');
   const [allDay, setAllDay] = useState(!!event && !event.quando.includes('T'));
@@ -77,7 +78,12 @@ export default function EventPanel({ event, day, onClose }: {
   return (
     <form className="event-panel" onSubmit={submit} aria-label={event ? 'Editar evento' : 'Novo evento'}>
       <header className="event-panel-head">
-        <h2 className="side-title">{event ? 'Evento' : 'Novo evento'}</h2>
+        <span>
+          <h2 className="side-title">{event ? 'Evento' : 'Novo evento'}</h2>
+          {event && (
+            <span className="small muted">Criado por {maker?.name ?? event.created_by.split('@')[0]}</span>
+          )}
+        </span>
         <button type="button" className="icon-btn" aria-label="Fechar" onClick={onClose}>
           <Icon name="close" size={16} />
         </button>
