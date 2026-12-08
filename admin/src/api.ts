@@ -1,5 +1,5 @@
 import type { AnswerValue, Answers } from '../../src/briefing/questions';
-import type { FieldValue, StageData } from '../../src/projects/stages';
+import type { FieldValue, FileRef, StageData } from '../../src/projects/stages';
 
 export interface BriefingItem {
   id: string;
@@ -100,7 +100,11 @@ export type ProjectChanges = Partial<
 };
 
 export class ApiError extends Error {
-  constructor(public status: number) {
+  constructor(
+    public status: number,
+    /** The `error` the API answered with, when it said */
+    public code?: string,
+  ) {
     super(`API ${status}`);
   }
 }
@@ -117,7 +121,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // as a network error: send the person through the login again
     throw new ApiError(401);
   }
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new ApiError(response.status, body?.error);
+  }
   return response.json() as Promise<T>;
 }
 
@@ -264,7 +271,7 @@ export interface EmailText {
 }
 
 export const sendProjectFile = (projectId: string, fileId: string, via: 'email' | 'whatsapp', text?: EmailText) =>
-  request<{ project: Project; link: string }>(`/projects/${projectId}/files/${fileId}/send`, {
+  request<{ project: Project; link: string; to?: string[] }>(`/projects/${projectId}/files/${fileId}/send`, {
     method: 'POST',
     body: JSON.stringify({ via, ...text }),
   });
@@ -296,3 +303,72 @@ export async function accessName(): Promise<string | null> {
  * back to our login page instead of Cloudflare's "logged out" page
  */
 export const LOGOUT_URL = `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${window.location.origin}/login`)}`;
+
+/** A contract out for e-signature (Assinafy): who signs and who already did */
+export interface Signature {
+  id: string;
+  project_id: string;
+  file_id: string;
+  status: 'pending' | 'signed' | 'rejected' | 'cancelled' | 'expired' | 'failed';
+  signers: { id: string; name: string; email: string; cpf: string; url: string | null; signed_at: string | null }[];
+  signed_file_id: string | null;
+  /** Something happened the office hasn't seen yet */
+  unseen: boolean;
+  event_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SignerData {
+  name: string;
+  email: string;
+  cpf: string;
+}
+
+/** What is left of Assinafy's documents this cycle */
+export interface AssinafyQuota {
+  left: number;
+  limit: number;
+  /** YYYY-MM-DD it renews, when known */
+  renews: string | null;
+  /** Assinafy's count, or the platform's own sends this month */
+  source: 'assinafy' | 'platform';
+}
+
+/** An earlier contract of a project, kept when a new one replaced it */
+export interface ContractVersion {
+  id: string;
+  project_id: string;
+  file: FileRef;
+  signed_file: FileRef | null;
+  signers: { name: string; email: string; cpf: string; signed: string }[];
+  envio: string;
+  enviado: string;
+  assinado: string;
+  archived_at: string;
+  archived_by: string;
+}
+
+export const signatures = {
+  /** Whether Assinafy is set up, each project's latest signature, and the earlier contracts */
+  list: () =>
+    request<{ configured: boolean; signatures: Signature[]; versions: ContractVersion[] }>('/assinaturas'),
+  /** Documents left to send by Assinafy this cycle (null: no limit) */
+  quota: () => request<{ quota: AssinafyQuota | null }>('/assinaturas/cota').then((r) => r.quota),
+  /** Keeps the current contract among the earlier ones and starts the stage over */
+  newContract: (projectId: string) =>
+    request<{ project: Project; versions: ContractVersion[] }>(`/assinaturas/${projectId}/novo`, { method: 'POST' }),
+  send: (projectId: string, signers: SignerData[], message: string) =>
+    request<{ signature: Signature; project: Project }>(`/assinaturas/${projectId}`, {
+      method: 'POST',
+      body: JSON.stringify({ signers, message }),
+    }),
+  refresh: (projectId: string) =>
+    request<{ signature: Signature; project?: Project }>(`/assinaturas/${projectId}/atualizar`, { method: 'POST' }),
+  resend: (projectId: string, signerId: string) =>
+    request<{ ok: true }>(`/assinaturas/${projectId}/reenviar/${encodeURIComponent(signerId)}`, { method: 'POST' }),
+  cancel: (projectId: string) =>
+    request<{ signature: Signature }>(`/assinaturas/${projectId}/cancelar`, { method: 'POST' }),
+  seen: (projectId: string) => request<{ ok: true }>(`/assinaturas/${projectId}/visto`, { method: 'POST' }),
+};

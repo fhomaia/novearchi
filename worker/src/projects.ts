@@ -2,14 +2,17 @@
 import { EMAIL_RE, MAX_NOTES, field, json, readJson } from './http';
 import { sendMail } from './resend';
 import { syncProject } from './google';
+import { dropSignatures } from './assinafy';
 import { fileEmail, fileEmailDefaults, type FileEmailText } from './email';
 import { callName, whatsappLink } from '../../src/briefing/contact';
-import { STAGES, cleanStageData, isFileRef, originOf, stageOf, type FileRef, type StageData } from '../../src/projects/stages';
+import {
+  STAGES, cleanStageData, isFileRef, originOf, stageOf, type FileRef, type StageData,
+} from '../../src/projects/stages';
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
-const fileKey = (projectId: string, fileId: string) => `projects/${projectId}/${fileId}`;
+export const fileKey = (projectId: string, fileId: string) => `projects/${projectId}/${fileId}`;
 
-interface ProjectRow {
+export interface ProjectRow {
   id: string;
   created_at: string;
   updated_at: string | null;
@@ -29,7 +32,7 @@ interface ProjectRow {
   notes: string;
 }
 
-const parseData = (raw: string): StageData => {
+export const parseData = (raw: string): StageData => {
   try {
     return cleanStageData(JSON.parse(raw));
   } catch {
@@ -38,7 +41,7 @@ const parseData = (raw: string): StageData => {
 };
 
 /** A row as the admin app sees it: flags as booleans, stage fields as an object */
-const out = (row: ProjectRow) => ({
+export const out = (row: ProjectRow) => ({
   ...row,
   aprovacao: row.aprovacao === 1,
   obra: row.obra === 1,
@@ -193,6 +196,8 @@ export async function handleProjects(request: Request, env: Env, path: string, b
     await env.DB.prepare('DELETE FROM file_shares WHERE project_id = ?1').bind(id).run();
     // Events made in the calendar about it stay, no longer tied to a project
     await env.DB.prepare('UPDATE events SET project_id = NULL WHERE project_id = ?1').bind(id).run();
+    await dropSignatures(env, id);
+    await env.DB.prepare('DELETE FROM contract_versions WHERE project_id = ?1').bind(id).run();
     await syncProject(env, id, null);
     console.log('project deleted', { id, by });
     return json({ ok: true });
@@ -217,7 +222,7 @@ function holders(data: StageData, fileId: string): { stage: string; field: strin
   );
 }
 
-async function saveData(env: Env, row: ProjectRow, data: StageData): Promise<ProjectRow> {
+export async function saveData(env: Env, row: ProjectRow, data: StageData): Promise<ProjectRow> {
   const now = new Date().toISOString();
   const dados = JSON.stringify(data);
   await env.DB.prepare('UPDATE projects SET dados = ?1, updated_at = ?2 WHERE id = ?3').bind(dados, now, row.id).run();
@@ -253,6 +258,9 @@ async function handleFiles(
 
     const old = data[target.stage]?.[target.field];
     data[target.stage] = { ...data[target.stage], [target.field]: ref };
+    // The signed copy of a contract sent by the platform: signed that day, unless a day is set
+    const signedBy = stageOf(target.stage)?.fields.find((f) => f.sign?.signedFile === target.field)?.sign;
+    if (signedBy && !data[target.stage][signedBy.dateField]) data[target.stage][signedBy.dateField] = today();
     const saved = await saveData(env, row, data);
     if (isFileRef(old)) await dropFile(env, row.id, old.id);
     console.log('project file uploaded', { project: row.id, file: ref.id, size, by });
@@ -261,7 +269,14 @@ async function handleFiles(
 
   if (!fileId) return json({ error: 'method_not_allowed' }, 405);
   const places = holders(data, fileId);
-  if (!places.length) return json({ error: 'not_found' }, 404);
+  if (!places.length) {
+    // An earlier contract's file: kept, only to open
+    const archived = request.method === 'GET' ? await archivedFile(env, row.id, fileId) : null;
+    if (!archived) return json({ error: 'not_found' }, 404);
+    const object = await env.FILES.get(fileKey(row.id, fileId));
+    if (!object) return json({ error: 'not_found' }, 404);
+    return fileResponse(object.body, archived);
+  }
 
   if (request.method === 'GET') {
     const object = await env.FILES.get(fileKey(row.id, fileId));
@@ -281,6 +296,25 @@ async function handleFiles(
   }
 
   return json({ error: 'method_not_allowed' }, 405);
+}
+
+/** A file of one of the project's earlier contracts, if this is one */
+async function archivedFile(env: Env, projectId: string, fileId: string): Promise<FileRef | null> {
+  const { results } = await env.DB.prepare('SELECT file, signed_file FROM contract_versions WHERE project_id = ?1')
+    .bind(projectId)
+    .all<{ file: string; signed_file: string | null }>();
+  for (const r of results) {
+    for (const raw of [r.file, r.signed_file]) {
+      if (!raw) continue;
+      try {
+        const ref = JSON.parse(raw) as unknown;
+        if (isFileRef(ref) && ref.id === fileId) return ref;
+      } catch {
+        // skip
+      }
+    }
+  }
+  return null;
 }
 
 /** Deletes a stored file and the secret links to it */
@@ -312,7 +346,7 @@ async function shareLink(env: Env, projectId: string, fileId: string): Promise<s
 }
 
 /** Today in Brasília, as a date field stores it (YYYY-MM-DD) */
-const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 
 const toBase64 = (buffer: ArrayBuffer): string => {
   const bytes = new Uint8Array(buffer);
@@ -340,6 +374,15 @@ function customText(body: Record<string, unknown> | null): Partial<FileEmailText
  * POST /projects/<id>/files/<file id>/send/preview  {subject?, hello?, message?}
  * The email as the client would get it (with a stand-in for the secret link) and the standard wording
  */
+/**
+ * Who a file's email goes to: for the contract, the people who sign it (as saved in the stage);
+ * otherwise the project's client
+ */
+function recipients(row: ProjectRow): string[] {
+  // The people who sign are Assinafy's; by the platform it goes to the client
+  return EMAIL_RE.test(row.email) ? [row.email] : [];
+}
+
 async function previewFile(request: Request, env: Env, row: ProjectRow, fileId: string): Promise<Response> {
   if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
   const body = await readJson(request);
@@ -351,7 +394,7 @@ async function previewFile(request: Request, env: Env, row: ProjectRow, fileId: 
   const base = env.DEV_ADMIN_EMAIL ? 'http://localhost:8787' : `https://${env.ADMIN_HOST}`;
   const { subject, html } = fileEmail(callName(row.cliente), send, row.nome, `${base}/p/link-exclusivo`, customText(body));
   return json({
-    to: row.email,
+    to: recipients(row).join(', '),
     attachment: ref.name,
     subject,
     html,
@@ -372,7 +415,8 @@ async function sendFile(request: Request, env: Env, row: ProjectRow, fileId: str
   const ref = data[place.stage][place.field] as FileRef;
 
   if (via === 'whatsapp' && !whatsappLink(row.telefone)) return json({ error: 'missing_phone' }, 400);
-  if (via === 'email' && !EMAIL_RE.test(row.email)) return json({ error: 'missing_email' }, 400);
+  const to = recipients(row);
+  if (via === 'email' && !to.length) return json({ error: 'missing_email' }, 400);
   const link = await shareLink(env, row.id, fileId);
 
   if (via === 'email') {
@@ -381,7 +425,7 @@ async function sendFile(request: Request, env: Env, row: ProjectRow, fileId: str
     const { subject, text, html } = fileEmail(callName(row.cliente), send, row.nome, link, customText(body));
     try {
       await sendMail(env, {
-        to: row.email,
+        to,
         replyTo: env.MAIL_TO,
         subject,
         text,
@@ -394,10 +438,12 @@ async function sendFile(request: Request, env: Env, row: ProjectRow, fileId: str
     }
   }
 
-  data[place.stage] = { ...data[place.stage], [send.dateField]: today() };
+  // A file that could go for e-signature records it went by hand instead
+  const signable = !!stageOf(place.stage)?.fields.find((f) => f.id === place.field)?.sign;
+  data[place.stage] = { ...data[place.stage], [send.dateField]: today(), ...(signable ? { envio: via } : {}) };
   const saved = await saveData(env, row, data);
   console.log('project file sent', { project: row.id, file: fileId, via, by });
-  return json({ project: out(saved), link });
+  return json({ project: out(saved), link, to });
 }
 
 /**

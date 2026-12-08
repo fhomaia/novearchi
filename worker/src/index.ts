@@ -5,6 +5,7 @@ import { briefingPdf } from './pdf';
 import { briefingEmail, briefingFilename } from './email';
 import { handleAdmin } from './admin';
 import { handleShare } from './projects';
+import { handleAssinafyWebhook } from './assinafy';
 import { sendMail } from './resend';
 
 // Generous for 70 questions with long texts; anything bigger is not a real briefing
@@ -31,6 +32,8 @@ export default {
     if (adminHost && url.pathname.startsWith('/p/') && request.method === 'GET') {
       return handleShare(env, url.pathname.slice('/p/'.length));
     }
+    // Assinafy's notices about contracts out for signature; public, checked by their signature
+    if (adminHost && url.pathname === '/webhooks/assinafy') return handleAssinafyWebhook(request, env);
     // The office area's pages; on any other host (workers.dev) there is nothing else to see
     if (url.hostname === env.ADMIN_HOST) return env.ASSETS.fetch(request);
     return new Response('Not found', { status: 404 });

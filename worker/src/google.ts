@@ -39,6 +39,9 @@ export interface SyncProject {
   telefone: string;
   endereco: string;
   dados: string | StageData;
+  /** The optional stages taken (1/0): those not taken have no appointments */
+  aprovacao?: number | boolean;
+  obra?: number | boolean;
 }
 
 /** An event made in the admin's calendar (table events) */
@@ -267,7 +270,7 @@ async function syncAll(env: Env): Promise<boolean> {
   if (!row) return false;
   try {
     const { results } = await env.DB.prepare(
-      'SELECT id, nome, cliente, telefone, endereco, dados FROM projects',
+      'SELECT id, nome, cliente, telefone, endereco, dados, aprovacao, obra FROM projects',
     ).all<SyncProject>();
     const token = await accessToken(env, row);
     const ids = new Set(results.map((p) => p.id));
@@ -301,7 +304,7 @@ async function syncOne(env: Env, row: Connection, projectId: string, project: Sy
   const wanted: Wanted = new Map();
   if (project) {
     const dados = typeof project.dados === 'string' ? (JSON.parse(project.dados || '{}') as StageData) : project.dados;
-    for (const a of appointmentsOf({ id: project.id, nome: project.nome, dados })) {
+    for (const a of appointmentsOf({ id: project.id, nome: project.nome, dados, aprovacao: project.aprovacao, obra: project.obra })) {
       const body = eventOf(env, project, a);
       wanted.set(`${a.stage}.${a.field}`, { body, hash: JSON.stringify(body) });
     }

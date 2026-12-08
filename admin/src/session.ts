@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { BriefingItem, CalendarEvent, Project, TeamMember } from './api';
+import type { BriefingItem, CalendarEvent, ContractVersion, Project, Signature, TeamMember } from './api';
 
 export interface Session {
   email: string;
@@ -21,6 +21,16 @@ export interface Session {
   events: CalendarEvent[];
   /** Puts a created or changed event in the shared list, or drops it (null) */
   patchEvent: (id: string, event: CalendarEvent | null) => void;
+  /** Contracts out for e-signature, the latest of each project; null while loading */
+  signatures: Signature[] | null;
+  /** Whether e-signature (Assinafy) is set up on the server */
+  signing: boolean;
+  /** Puts a project's latest signature in the shared list */
+  patchSignature: (signature: Signature) => void;
+  /** Earlier contracts of the projects, newest first */
+  versions: ContractVersion[];
+  /** Replaces a project's earlier contracts */
+  setVersions: (projectId: string, versions: ContractVersion[]) => void;
 }
 
 export const SessionContext = createContext<Session | null>(null);

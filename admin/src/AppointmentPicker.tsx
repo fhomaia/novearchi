@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { google, type GoogleStatus, type OuterEvent } from './api';
-import { useSession } from './session';
 import { Icon } from './icons';
-import { appointmentsOf, splitDateTime } from '../../src/projects/stages';
+import { splitDateTime } from '../../src/projects/stages';
+import { addDays, googleStatus, toHHMM, toMinutes, useBusy, type Busy } from './busy';
 
 /** Half-hour starts shown for the chosen day: early morning to late night, no office hours */
 const FIRST_SLOT = 6 * 60;
@@ -16,12 +15,6 @@ const SUGGEST_FROM = 8 * 60;
 const SUGGEST_TO = 20 * 60;
 const SUGGESTIONS = 4;
 
-const toMinutes = (hhmm: string) => {
-  const [h, m] = hhmm.split(':').map(Number);
-  return h * 60 + m;
-};
-const toHHMM = (minutes: number) =>
-  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 const durationLabel = (minutes: number) =>
   minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h${minutes % 60 ? String(minutes % 60).padStart(2, '0') : ''}`;
 
@@ -33,11 +26,6 @@ const nowHere = () => {
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
   return { date: `${get('year')}-${get('month')}-${get('day')}`, minutes: Number(get('hour')) * 60 + Number(get('minute')) };
 };
-const addDays = (date: string, days: number) => {
-  const d = new Date(`${date}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-};
 
 /** What is missing in a half-filled appointment, said to the person */
 const missingText = (value: string) => {
@@ -47,73 +35,6 @@ const missingText = (value: string) => {
   if (!end) return 'Escolha a duração.';
   return 'O fim precisa ser depois do início.';
 };
-
-/** Something taking up time on a day: a project's appointment or an event of a shown Google calendar */
-interface Busy {
-  date: string;
-  /** Minutes from midnight; absent for all-day ones */
-  from?: number;
-  to?: number;
-  text: string;
-}
-
-// The Google side, asked once per stretch of days and kept for a minute
-let statusOnce: Promise<GoogleStatus | null> | null = null;
-const eventsCache = new Map<string, { at: number; events: Promise<OuterEvent[]> }>();
-function googleEvents(from: string, to: string): Promise<OuterEvent[]> {
-  statusOnce ??= google.status().catch(() => null);
-  const key = `${from}/${to}`;
-  const hit = eventsCache.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.events;
-  const events = statusOnce.then((s) => (s?.connected?.can_read ? google.events(from, to).catch(() => []) : []));
-  eventsCache.set(key, { at: Date.now(), events });
-  return events;
-}
-
-/**
- * Busy times between two days: the projects' appointments, the events made in the calendar and the
- * shown Google calendars, but the one being edited (`skip`: "project.stage.field" or "evento:<id>")
- */
-function useBusy(from: string, to: string, skip: string) {
-  const { projects, events } = useSession();
-  const [outer, setOuter] = useState<OuterEvent[]>([]);
-  useEffect(() => {
-    let stale = false;
-    googleEvents(from, to).then((events) => !stale && setOuter(events));
-    return () => {
-      stale = true;
-    };
-  }, [from, to]);
-
-  return useMemo(() => {
-    const busy: Busy[] = [];
-    for (const a of projects.flatMap(appointmentsOf)) {
-      if (a.date < from || a.date > to) continue;
-      if (`${a.projectId}.${a.stage}.${a.field}` === skip) continue;
-      const start = a.time ? toMinutes(a.time) : undefined;
-      busy.push({
-        date: a.date,
-        ...(start !== undefined ? { from: start, to: a.end ? toMinutes(a.end) : start + 60 } : {}),
-        text: `${a.title} · ${a.project}`,
-      });
-    }
-    for (const e of events) {
-      if (`evento:${e.id}` === skip) continue;
-      const { date, time, end } = splitDateTime(e.quando);
-      if (date < from || date > to) continue;
-      busy.push({ date, ...(time ? { from: toMinutes(time), to: end ? toMinutes(end) : toMinutes(time) + 60 } : {}), text: e.titulo });
-    }
-    for (const e of outer) {
-      if (e.time) {
-        const start = toMinutes(e.time);
-        busy.push({ date: e.date, from: start, to: e.end && e.end > e.time ? toMinutes(e.end) : start + 60, text: e.title });
-      } else {
-        for (let d = e.date; d <= (e.last ?? e.date); d = addDays(d, 1)) busy.push({ date: d, text: e.title });
-      }
-    }
-    return busy;
-  }, [projects, events, outer, from, to, skip]);
-}
 
 const overlapping = (busy: Busy[], date: string, from: number, to: number) =>
   busy.filter((b) => b.date === date && b.from !== undefined && b.from < to && b.to! > from);
@@ -140,8 +61,7 @@ export default function AppointmentPicker({ label, value, missing, pending, onCh
   const { date, time, end } = splitDateTime(value);
   const [linked, setLinked] = useState(false);
   useEffect(() => {
-    statusOnce ??= google.status().catch(() => null);
-    statusOnce.then((s) => setLinked(!!s?.connected));
+    googleStatus().then((s) => setLinked(!!s?.connected));
   }, []);
   const start = time ? toMinutes(time) : null;
   const given = start !== null && end ? toMinutes(end) - start : null;

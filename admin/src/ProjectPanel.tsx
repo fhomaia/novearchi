@@ -1,14 +1,26 @@
-import { useEffect, useState, type DragEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   api, ApiError, previewProjectEmail, projectFileUrl, removeProjectFile, sendProjectFile, uploadProjectFile, type EmailText,
   type Project, type ProjectChanges,
 } from './api';
 import { useSession } from './session';
+import { FileTile } from './FileTile';
+import DateInput from './DateInput';
 import { Icon } from './icons';
 import Notes from './Notes';
 import OriginPicker from './OriginPicker';
 import AppointmentPicker from './AppointmentPicker';
 import GuestsInput from './GuestsInput';
+import {
+  AssinafyStatus,
+  ContractSend,
+  EarlierContracts,
+  NewContract,
+  ProjectPlan,
+  SignersEditor,
+} from './ContractSigning';
+import { filledRows, planOf, rowProblems, rowsOf, sentText, startingRows, type Plan, type SignerRow } from './contract';
 import { dateLong, maskPhone } from './format';
 import { STAGES, appointmentComplete, daysInStage, daysLabel, sizeLabel, stageTitle } from './projects';
 import { callName, whatsappLink } from '../../src/briefing/contact';
@@ -22,19 +34,35 @@ type Saving = 'idle' | 'saving' | 'saved' | 'error';
  * the project, its notes, a stage picker (for touch screens, where cards can't be dragged) and the
  * delete button wait folded at the bottom.
  */
-export default function ProjectPanel({ project, onClose }: { project: Project; onClose: () => void }) {
+export default function ProjectPanel({ project, onClose, leaving }: {
+  project: Project;
+  onClose: () => void;
+  /** Closing: it slides out before going away */
+  leaving?: boolean;
+}) {
   const { patchProject } = useSession();
   const [problem, setProblem] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const stage = stageOf(project.etapa) ?? STAGES[0];
   // Stage whose fields are shown: the current one, unless another was picked to look at
-  const [viewingId, setViewingId] = useState(stage.id);
+  // A link may ask for a stage (?etapa=contrato, from the bell); otherwise the project's own
+  const [params] = useSearchParams();
+  const asked = stageOf(params.get('etapa') ?? '')?.id;
+  const [viewingId, setViewingId] = useState(asked ?? stage.id);
   const viewing = stageOf(viewingId) ?? stage;
   const viewingIndex = STAGES.indexOf(viewing);
+  // Going to a later stage (arrows, list) slides it in from the right, to an earlier one from the
+  // left; opening another project just shows it
+  const [slide, setSlide] = useState({ project: project.id, dir: '' });
+  const goTo = (id: string) => {
+    setSlide({ project: project.id, dir: STAGES.findIndex((s) => s.id === id) > viewingIndex ? ' from-right' : ' from-left' });
+    setViewingId(id);
+  };
+  const slideDir = slide.project === project.id ? slide.dir : '';
   const currentIndex = STAGES.indexOf(stage);
   // Another card, or this one moved: back to its current stage
-  useEffect(() => setViewingId(project.etapa), [project.id, project.etapa]);
+  useEffect(() => setViewingId(asked ?? project.etapa), [project.id, project.etapa, asked]);
   const contactLink = whatsappLink(project.telefone);
 
   useEffect(() => {
@@ -77,7 +105,7 @@ export default function ProjectPanel({ project, onClose }: { project: Project; o
   };
 
   return (
-    <aside className="project-panel" aria-label={`Projeto ${project.nome}`}>
+    <aside className={`project-panel${leaving ? ' is-leaving' : ''}`} aria-label={`Projeto ${project.nome}`}>
       <div className="project-panel-top">
         <div className="stage-nav" role="group" aria-label="Ver outra etapa">
           <button
@@ -85,7 +113,7 @@ export default function ProjectPanel({ project, onClose }: { project: Project; o
             className="icon-btn"
             aria-label="Etapa anterior"
             disabled={viewingIndex === 0}
-            onClick={() => setViewingId(STAGES[viewingIndex - 1].id)}
+            onClick={() => goTo(STAGES[viewingIndex - 1].id)}
           >
             <Icon name="back" size={16} />
           </button>
@@ -93,7 +121,7 @@ export default function ProjectPanel({ project, onClose }: { project: Project; o
             className="field-select stage-nav-select"
             aria-label="Etapa exibida"
             value={viewing.id}
-            onChange={(e) => setViewingId(e.target.value)}
+            onChange={(e) => goTo(e.target.value)}
           >
             {STAGES.map((s, i) => (
               <option key={s.id} value={s.id}>
@@ -107,7 +135,7 @@ export default function ProjectPanel({ project, onClose }: { project: Project; o
             className="icon-btn"
             aria-label="Próxima etapa"
             disabled={viewingIndex === STAGES.length - 1}
-            onClick={() => setViewingId(STAGES[viewingIndex + 1].id)}
+            onClick={() => goTo(STAGES[viewingIndex + 1].id)}
           >
             <Icon name="arrow" size={16} />
           </button>
@@ -143,18 +171,19 @@ export default function ProjectPanel({ project, onClose }: { project: Project; o
       {viewing.id !== stage.id && (
         <p className="stage-nav-note">
           {viewingIndex < currentIndex ? 'Etapa anterior' : 'Etapa seguinte'} à atual ({stage.title}).{' '}
-          <button type="button" className="link-btn" onClick={() => setViewingId(stage.id)}>
+          <button type="button" className="link-btn" onClick={() => goTo(stage.id)}>
             Voltar para a atual
           </button>
         </p>
       )}
 
-      <StagePanel
-        key={`${project.id}-${viewing.id}`}
-        project={project}
-        stage={viewing}
-        onSave={(values) => save({ dados: { [viewing.id]: values } })}
-      />
+      <div key={`${project.id}-${viewing.id}`} className={`stage-switch${slideDir}`}>
+        <StagePanel
+          project={project}
+          stage={viewing}
+          onSave={(values, extra) => save({ ...extra, dados: { ...extra?.dados, [viewing.id]: values } })}
+        />
+      </div>
 
       <details className="project-more" key={`more-${project.id}`}>
         <summary>Mais sobre o projeto</summary>
@@ -224,8 +253,10 @@ function parseMoney(text: string): number | null {
 function StagePanel({ project, stage, onSave }: {
   project: Project;
   stage: Stage;
-  onSave: (values: Record<string, FieldValue>) => Promise<unknown>;
+  /** The stage's values; `extra`, changes beyond it (the contract's plan: other stages' dates, optional stages) */
+  onSave: (values: Record<string, FieldValue>, extra?: ProjectChanges) => Promise<unknown>;
 }) {
+  const { team } = useSession();
   const initial = (): Draft => {
     const values = project.dados[stage.id] ?? {};
     // Files are not part of the form: they are sent the moment they are picked
@@ -234,24 +265,46 @@ function StagePanel({ project, stage, onSave }: {
         .filter((f) => f.type !== 'file')
         .map((f) => {
           const v = values[f.id];
+          // Who signs: as rows to edit; when none were saved, the clients to start from
+          if (f.type === 'signers') {
+            const rows = rowsOf(v);
+            return [
+              f.id,
+              JSON.stringify(
+                rows.length
+                  ? rows
+                  : startingRows(
+                      project,
+                      team.map((m) => m.email),
+                    ),
+              ),
+            ];
+          }
           return [f.id, v === undefined || isFileRef(v) ? '' : f.type === 'money' ? money.format(Number(v)) : v];
         }),
     );
   };
+  // The contract's stage: who signs, how it went, and the plan agreed (dates, optional stages)
+  const contract = stage.fields.some((f) => f.sign);
+  const signersField = stage.fields.find((f) => f.type === 'signers');
+  const [plan, setPlan] = useState<Plan>(() => planOf(project));
+  const [planBase, setPlanBase] = useState(() => JSON.stringify(planOf(project)));
+  const [tried, setTried] = useState(false);
   const [draft, setDraft] = useState<Draft>(initial);
   const [baseline, setBaseline] = useState(() => JSON.stringify(initial()));
   const [state, setState] = useState<Saving>('idle');
   const [missing, setMissing] = useState<string[]>([]);
-  const changed = JSON.stringify(draft) !== baseline;
+  const changed = JSON.stringify(draft) !== baseline || (contract && JSON.stringify(plan) !== planBase);
   // With steps (Proposta: booking, then the proposal), it opens on the first one not done yet
   // The email being written for a file of this stage: it takes the whole panel while open
   const [composing, setComposing] = useState<{ file: FileRef; send: NonNullable<StageField['send']> } | null>(null);
   const [sentNote, setSentNote] = useState<string | null>(null);
-  const [step, setStep] = useState(() =>
-    stage.steps && stage.fields.some((f) => f.agenda && stage.steps![0].fields.includes(f.id) && project.dados[stage.id]?.[f.id])
-      ? 1
-      : 0,
-  );
+  // With steps, it opens on the first one not done yet (the last one when all are)
+  const [step, setStep] = useState(() => {
+    if (!stage.steps) return 0;
+    const open = stage.steps.findIndex((s) => !project.dados[stage.id]?.[s.doneWhen]);
+    return open < 0 ? stage.steps.length - 1 : open;
+  });
 
   // Values changed elsewhere (e.g. "Enviada em" set by sending the proposal) show up while nothing is being edited
   const stored = JSON.stringify(initial());
@@ -269,19 +322,63 @@ function StagePanel({ project, stage, onSave }: {
     if (guestsField && project.email && value && !before) {
       setDraft((d) => (d[guestsField.id] || d[field.id] ? d : { ...d, [guestsField.id]: project.email.toLowerCase() }));
     }
-    setDraft((d) => ({ ...d, [field.id]: value }));
+    setDraft((d) => {
+      const next = { ...d, [field.id]: value };
+      // Fields shown only for some values of this one are emptied when it leaves them
+      for (const f of stage.fields) {
+        if (f.showWhen?.field === field.id && !f.showWhen.values.includes(String(value))) next[f.id] = '';
+      }
+      return next;
+    });
     setMissing((m) => m.filter((id) => id !== field.id));
     setState('idle');
   };
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const rows: SignerRow[] = signersField ? rowsOf(draft[signersField.id]) : [];
+  const setRows = (next: SignerRow[]) => {
+    if (!signersField) return;
+    setDraft((d) => ({ ...d, [signersField.id]: JSON.stringify(next) }));
+    setState('idle');
+  };
+
+  /** The contract's plan as changes to other stages and to the optional stages' flags */
+  const planChanges = (): ProjectChanges | undefined => {
+    if (!contract || JSON.stringify(plan) === planBase) return undefined;
+    const base = JSON.parse(planBase) as Plan;
+    const dados: Record<string, Record<string, FieldValue>> = {};
+    for (const [key, value] of Object.entries(plan.dates)) {
+      if (value === base.dates[key]) continue;
+      const [s, f] = key.split('.');
+      // A stage is saved whole: what it had (files stay on their own), with this date
+      const current =
+        dados[s] ?? Object.fromEntries(Object.entries(project.dados[s] ?? {}).filter(([, v]) => !isFileRef(v)));
+      if (value) current[f] = value;
+      else delete current[f];
+      dados[s] = current;
+    }
+    return {
+      dados,
+      ...(plan.aprovacao !== base.aprovacao ? { aprovacao: plan.aprovacao } : {}),
+      ...(plan.obra !== base.obra ? { obra: plan.obra } : {}),
+    };
+  };
+
+  /** Saves the stage as it is; false when something must be fixed first */
+  const saveNow = async ({ signers = true }: { signers?: boolean } = {}): Promise<boolean> => {
     const values: Record<string, FieldValue> = {};
     // A date and time needs both, or neither
     const incomplete = stage.fields.filter((f) => f.type === 'datetime' && !appointmentComplete(String(draft[f.id] ?? '')));
     if (incomplete.length) {
       setMissing(incomplete.map((f) => f.id));
-      return;
+      return false;
+    }
+    // Sending by the platform leaves who signs (Assinafy's) as it was saved
+    const keepSigners = !signers && signersField && rowProblems(rows).some((p) => p.name || p.email || p.cpf);
+    if (signers && signersField && rowProblems(rows).some((p) => p.name || p.email || p.cpf)) {
+      setTried(true);
+      setStep(0);
+      setState('error');
+      return false;
     }
     for (const f of stage.fields) {
       if (f.type === 'file') continue;
@@ -291,23 +388,47 @@ function StagePanel({ project, stage, onSave }: {
         const n = parseMoney(String(v));
         if (n === null) {
           setState('error');
-          return;
+          return false;
         }
         values[f.id] = n;
       } else if (f.type === 'number') values[f.id] = Number(v);
-      else values[f.id] = v;
+      else if (f.type === 'signers') {
+        if (keepSigners) {
+          const saved = project.dados[stage.id]?.[f.id];
+          if (saved !== undefined) values[f.id] = saved;
+          continue;
+        }
+        const people = filledRows(rows);
+        if (people.length) values[f.id] = JSON.stringify(people.map((r) => ({ ...r, cpf: r.cpf.replace(/\D/g, '') })));
+      } else values[f.id] = v;
     }
     setState('saving');
     try {
-      await onSave(values);
+      await onSave(values, planChanges());
       setBaseline(JSON.stringify(draft));
+      setPlanBase(JSON.stringify(plan));
       setState('saved');
+      return true;
     } catch {
       setState('error');
+      return false;
     }
   };
 
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    await saveNow();
+  };
+
   const steps = stage.steps;
+  // Which side the step's content slides in from: the right when going forward, the left back.
+  // Worked out once per change, so later renders don't replay it
+  const slide = useRef({ step, dir: '' });
+  if (slide.current.step !== step) slide.current = { step, dir: step > slide.current.step ? ' from-right' : ' from-left' };
+  const signField = stage.fields.find((f) => f.sign);
+  const contractFileValue = signField ? project.dados[stage.id]?.[signField.id] : undefined;
+  const contractFile = isFileRef(contractFileValue) ? contractFileValue : null;
+  const contractSend = signField?.send;
   const shownFields = steps ? stage.fields.filter((f) => steps[step].fields.includes(f.id)) : stage.fields;
   // Appointments of the other steps, shown read-only above this one's fields
   const elsewhere = steps
@@ -325,6 +446,7 @@ function StagePanel({ project, stage, onSave }: {
           onSent={(note) => {
             setComposing(null);
             setSentNote(note);
+            if (contract) setStep(1);
           }}
         />
       </div>
@@ -336,23 +458,27 @@ function StagePanel({ project, stage, onSave }: {
       {steps && (
         <div className="stage-steps" role="tablist" aria-label={`Partes de ${stage.title}`}>
           {steps.map((s, i) => {
-            const done = s.fields.some((id) => stage.fields.find((f) => f.id === id)?.agenda && draft[id]);
+            const done = !!draft[s.doneWhen];
             return (
               <button
                 key={s.title}
                 type="button"
                 role="tab"
                 aria-selected={step === i}
-                className={`stage-step${step === i ? ' is-on' : ''}`}
+                className={`stage-step${step === i ? ' is-on' : ''}${done ? ' is-done' : ''}`}
                 onClick={() => setStep(i)}
               >
-                <span className="stage-step-number">{done ? <Icon name="check" size={12} /> : i + 1}</span>
+                <span className={`stage-step-number${done ? ' is-done' : ''}`}>
+                  {done ? <Icon name="check" size={12} /> : i + 1}
+                </span>
                 {s.title}
               </button>
             );
           })}
         </div>
       )}
+      {/* The step's content, sliding in from the side it was asked from */}
+      <div key={step} className={`stage-step-content${slide.current.dir}`}>
       {elsewhere.map((f) => {
         const where = steps!.findIndex((s) => s.fields.includes(f.id));
         const text = appointmentText(String(draft[f.id] ?? ''));
@@ -375,10 +501,43 @@ function StagePanel({ project, stage, onSave }: {
           </div>
         );
       })}
-      <div className="stage-fields">
+      {contract && step === 1 && (
+        <>
+          <div className="appointment-summary is-info">
+            <Icon name="send" size={16} />
+            <span>
+              <span className="small muted">Contrato</span>
+              <strong>{sentText(String(draft.envio ?? ''), String(draft.enviado ?? '')) ?? 'Ainda não enviado'}</strong>
+            </span>
+            <button type="button" className="link-btn" onClick={() => setStep(0)}>
+              {draft.enviado ? 'Ver envio' : 'Enviar'}
+            </button>
+          </div>
+          {draft.envio === 'assinafy' ? (
+            <AssinafyStatus project={project} file={contractFile} onBack={() => setStep(0)} />
+          ) : (
+            draft.enviado &&
+            !draft.assinado && (
+              <span className="small muted manual-hint">
+                Quando o contrato voltar assinado, anexe a cópia em "Contrato assinado": o dia de hoje entra em
+                "Assinado em", e dá para mudar.
+              </span>
+            )
+          )}
+          {contractFile && project.dados[stage.id]?.[signField!.sign!.dateField] && (
+            <NewContract project={project} unsaved={changed} onDone={() => setStep(0)} />
+          )}
+        </>
+      )}
+      <div className={`stage-fields${contract && step === 2 ? ' is-flow' : ''}`}>
         {shownFields.map((f) =>
-          // Guests show inside their appointment
-          f.type === 'guests' ? null : f.type === 'file' ? (
+          // Guests show inside their appointment; fields the system keeps aren't shown
+          // Who signs goes inside the Assinafy option
+          f.type === 'guests' ||
+          f.type === 'signers' ||
+          f.hidden ||
+          (f.showWhen && !f.showWhen.values.includes(String(draft[f.showWhen.field] ?? ''))) ? null : f.type ===
+            'file' ? (
             <FileField
               key={f.id}
               project={project}
@@ -389,6 +548,8 @@ function StagePanel({ project, stage, onSave }: {
                 setSentNote(null);
                 if (f.send) setComposing({ file, send: f.send });
               }}
+              noSend={contract}
+              tile={contract}
             />
           ) : (
             f.type === 'datetime' ? (
@@ -420,6 +581,47 @@ function StagePanel({ project, stage, onSave }: {
         )}
       </div>
 
+      {contract && step === 0 && (
+        <ContractSend
+          project={project}
+          file={contractFile}
+          rows={rows}
+          save={saveNow}
+          onSent={() => setStep(1)}
+          signers={signersField && <SignersEditor rows={rows} onChange={setRows} tried={tried} />}
+          manual={
+            contractFile &&
+            contractSend && (
+              <SendFile
+                project={project}
+                file={contractFile}
+                send={contractSend}
+                sentNote={sentNote}
+                label={null}
+                before={() => saveNow({ signers: false })}
+                onSent={() => setStep(1)}
+                onCompose={(file) => {
+                  setSentNote(null);
+                  setComposing({ file, send: contractSend });
+                }}
+              />
+            )
+          }
+        />
+      )}
+      {contract && step === 0 && <EarlierContracts project={project} />}
+      {contract && step === 2 && (
+        <ProjectPlan
+          project={project}
+          plan={plan}
+          onChange={(p) => {
+            setPlan(p);
+            setState('idle');
+          }}
+        />
+      )}
+
+      </div>
       <div className="notes-foot">
         <span className="status-line" role="status">
           {state === 'saving' && 'Salvando…'}
@@ -484,11 +686,11 @@ function FieldInput({ field, value, onChange }: {
             }}
           />
         </span>
+      ) : field.type === 'date' ? (
+        <DateInput label={field.label} value={text} onChange={onChange} />
       ) : (
         <input
-          type={
-            field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'
-          }
+          type={field.type === 'number' ? 'number' : 'text'}
           min={field.type === 'number' ? 0 : undefined}
           step={field.type === 'number' ? 1 : undefined}
           maxLength={field.type === 'text' ? 500 : undefined}
@@ -591,7 +793,7 @@ function ProjectForm({ project, onSave }: { project: Project; onSave: (c: Projec
 const MAX_FILE_MB = 25;
 
 /** A file field: shows the attached file, and uploads or removes it right away (no Salvar needed) */
-function FileField({ project, stage, field, sentNote, onCompose }: {
+function FileField({ project, stage, field, sentNote, onCompose, noSend, tile }: {
   project: Project;
   stage: Stage;
   field: StageField;
@@ -599,6 +801,10 @@ function FileField({ project, stage, field, sentNote, onCompose }: {
   sentNote: string | null;
   /** Opens the email editor in place of the stage's content */
   onCompose: (file: FileRef) => void;
+  /** The send buttons show elsewhere (the contract's, after who signs) */
+  noSend?: boolean;
+  /** Shown like a desktop icon, name below, with a ⋮ menu to replace or remove it */
+  tile?: boolean;
 }) {
   const { patchProject } = useSession();
   const value = project.dados[stage.id]?.[field.id];
@@ -606,6 +812,22 @@ function FileField({ project, stage, field, sentNote, onCompose }: {
   const [busy, setBusy] = useState<'sending' | 'removing' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // The ⋮ menu closes on a click outside it, or Esc
+  useEffect(() => {
+    if (!menuOpen) return;
+    const outside = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    document.addEventListener('mousedown', outside);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', outside);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [menuOpen]);
   // A file is being dragged over the field
   const [over, setOver] = useState(false);
 
@@ -674,7 +896,70 @@ function FileField({ project, stage, field, sentNote, onCompose }: {
   return (
     <div className="file-field">
       <span className="file-field-label">{field.label}</span>
-      {file ? (
+      {file && tile ? (
+        <div className={`file-tile-area${over ? ' is-over' : ''}`} {...dropTarget}>
+          <FileTile
+            file={file}
+            href={projectFileUrl(project.id, file.id)}
+            meta={busy === 'sending' ? 'Enviando…' : undefined}
+            menu={
+              <div className="file-tile-menu" ref={menuRef}>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Opções do arquivo"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  disabled={!!busy}
+                  onClick={() => setMenuOpen((o) => !o)}
+                >
+                  <Icon name="dots" size={18} />
+                </button>
+                {menuOpen && (
+                  <div className="menu-pop" role="menu">
+                    <label role="menuitem" className="menu-item file-pick">
+                      <input
+                        type="file"
+                        className="sr-only"
+                        onChange={(e) => {
+                          setMenuOpen(false);
+                          void send(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                      <Icon name="upload" size={15} />
+                      Trocar arquivo
+                    </label>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item is-danger"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setConfirmRemove(true);
+                      }}
+                    >
+                      <Icon name="trash" size={15} />
+                      Remover
+                    </button>
+                  </div>
+                )}
+              </div>
+            }
+          />
+          {confirmRemove && (
+            <div className="file-card-actions">
+              <span className="small">Remover o arquivo?</span>
+              <button type="button" className="btn btn-outline btn-compact" onClick={() => setConfirmRemove(false)}>
+                Não
+              </button>
+              <button type="button" className="btn btn-danger btn-compact" disabled={!!busy} onClick={remove}>
+                {busy === 'removing' ? 'Removendo…' : 'Remover'}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : file ? (
         <div className={`file-card${over ? ' is-over' : ''}`} {...dropTarget}>
           <a href={projectFileUrl(project.id, file.id)} target="_blank" rel="noreferrer" className="file-card-name">
             <Icon name="file" size={18} />
@@ -725,19 +1010,27 @@ function FileField({ project, stage, field, sentNote, onCompose }: {
         </label>
       )}
       {error && <span className="error small">{error}</span>}
-      {field.send && <SendFile project={project} file={file} send={field.send} sentNote={sentNote} onCompose={onCompose} />}
+      {field.send && !noSend && (
+        <SendFile project={project} file={file} send={field.send} sentNote={sentNote} onCompose={onCompose} />
+      )}
     </div>
   );
 }
 
 /** Sends the attached file to the client by email (attached) or WhatsApp (secret link in the message) */
-function SendFile({ project, file, send, sentNote, onCompose }: {
+function SendFile({ project, file, send, sentNote, onCompose, label = 'Enviar ao cliente', before, onSent }: {
   project: Project;
   /** Null until a file is attached: the buttons show, waiting for it */
   file: FileRef | null;
   send: NonNullable<StageField['send']>;
   sentNote: string | null;
   onCompose: (file: FileRef) => void;
+  /** Above the buttons; null for none */
+  label?: string | null;
+  /** Runs first (saving the stage); false stops the sending */
+  before?: () => Promise<boolean>;
+  /** After it went by WhatsApp */
+  onSent?: () => void;
 }) {
   const { patchProject } = useSession();
   const [busy, setBusy] = useState<'whatsapp' | null>(null);
@@ -759,6 +1052,7 @@ function SendFile({ project, file, send, sentNote, onCompose }: {
     setBusy('whatsapp');
     setError(null);
     try {
+      if (before && !(await before())) throw new Error('not saved');
       const { project: saved, link } = await sendProjectFile(project.id, file.id, 'whatsapp');
       const message =
         `Olá${name ? `, ${name}` : ''}! Aqui é da Nove Arquitetura. Segue ${send.what} do projeto ${project.nome}:\n${link}`;
@@ -767,6 +1061,7 @@ function SendFile({ project, file, send, sentNote, onCompose }: {
       else window.location.href = target;
       patchProject(project.id, saved);
       setDone('WhatsApp aberto com a mensagem e o link. "Enviada em" ficou com a data de hoje.');
+      onSent?.();
     } catch {
       chat?.close();
       setError('Não foi possível preparar o envio. Tente de novo.');
@@ -778,30 +1073,31 @@ function SendFile({ project, file, send, sentNote, onCompose }: {
   return (
     <div className="file-send">
       <div className="file-send-buttons">
-          <span className="file-field-label">Enviar ao cliente</span>
-          <button
-            type="button"
-            className="btn btn-blue btn-compact"
-            disabled={!file || !hasEmail || !!busy}
-            title={hasEmail ? undefined : 'Coloque o e-mail do cliente em "Mais sobre o projeto"'}
-            onClick={() => {
-              setDone(null);
-              if (file) onCompose(file);
-            }}
-          >
-            <Icon name="mail" size={14} />
-            E-mail
-          </button>
-          <button
-            type="button"
-            className="btn btn-blue btn-compact"
-            disabled={!file || !hasPhone || !!busy}
-            title={hasPhone ? undefined : 'Coloque o telefone do cliente em "Mais sobre o projeto"'}
-            onClick={byWhatsapp}
-          >
-            <Icon name="phone" size={14} />
-            {busy === 'whatsapp' ? 'Abrindo…' : 'WhatsApp'}
-          </button>
+        {label && <span className="file-field-label">{label}</span>}
+        <button
+          type="button"
+          className="btn btn-blue btn-compact"
+          disabled={!file || !hasEmail || !!busy}
+          title={hasEmail ? undefined : 'Coloque o e-mail do cliente em "Mais sobre o projeto"'}
+          onClick={async () => {
+            setDone(null);
+            if (!file || (before && !(await before()))) return;
+            onCompose(file);
+          }}
+        >
+          <Icon name="mail" size={14} />
+          E-mail
+        </button>
+        <button
+          type="button"
+          className="btn btn-blue btn-compact"
+          disabled={!file || !hasPhone || !!busy}
+          title={hasPhone ? undefined : 'Coloque o telefone do cliente em "Mais sobre o projeto"'}
+          onClick={byWhatsapp}
+        >
+          <Icon name="phone" size={14} />
+          {busy === 'whatsapp' ? 'Abrindo…' : 'WhatsApp'}
+        </button>
       </div>
       {missing.length > 0 && <span className="small muted">Para enviar, {missing.join(' e ')}.</span>}
       {file && missing.length === 0 && (!hasEmail || !hasPhone) && (
@@ -833,7 +1129,9 @@ function EmailComposer({ project, file, send, onClose, onSent }: {
   const [sendError, setSendError] = useState(false);
   const [text, setText] = useState<EmailText | null>(null);
   const [tab, setTab] = useState<'escrever' | 'previa'>('escrever');
-  const [preview, setPreview] = useState<{ subject: string; html: string; attachment: string } | null>(null);
+  const [preview, setPreview] = useState<{ subject: string; html: string; attachment: string; to: string } | null>(
+    null,
+  );
   const [failed, setFailed] = useState(false);
 
   // The standard wording to start from
@@ -861,9 +1159,10 @@ function EmailComposer({ project, file, send, onClose, onSent }: {
     setSending(true);
     setSendError(false);
     try {
-      const { project: saved } = await sendProjectFile(project.id, file.id, 'email', text);
+      const sent = await sendProjectFile(project.id, file.id, 'email', text);
+      const saved = sent.project;
       patchProject(project.id, saved);
-      onSent(`Enviado para ${project.email}. "Enviada em" ficou com a data de hoje.`);
+      onSent(`Enviado para ${(sent.to ?? [project.email]).join(', ')}. "Enviado em" ficou com a data de hoje.`);
     } catch {
       setSendError(true);
       setSending(false);
@@ -880,7 +1179,7 @@ function EmailComposer({ project, file, send, onClose, onSent }: {
       <span>
         <h3 className="composer-title">Enviar {send.what} por e-mail</h3>
         <span className="small muted">
-          Para <strong>{project.email}</strong> · anexo {file.name}
+          Para <strong>{preview?.to || project.email}</strong> · anexo {file.name}
         </span>
       </span>
     </div>

@@ -9,6 +9,7 @@ import { EMAIL_RE, MAX_NOTES, field, json, readJson } from './http';
 import { handleProjects } from './projects';
 import { handleGoogle } from './google';
 import { handleEvents } from './events';
+import { handleSignatures } from './assinafy';
 import { ALL_QUESTIONS, minutesFor, parseHidden, visibleQuestions } from '../../src/briefing/visibility';
 
 
@@ -128,6 +129,10 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
         hidden: parseHidden(hidden) ?? [],
       })),
     });
+  }
+
+  if (path === '/assinaturas' || path.startsWith('/assinaturas/')) {
+    return handleSignatures(request, env, path.slice('/assinaturas'.length), email);
   }
 
   if (path === '/events' || path.startsWith('/events/')) {

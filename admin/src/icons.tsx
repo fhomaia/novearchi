@@ -19,6 +19,7 @@ const PATHS = {
   trash: 'M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14',
   menu: 'M4 6h16M4 12h16M4 18h16',
   plus: 'M12 5v14M5 12h14',
+  dots: 'M11 5a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 19a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
   close: 'M18 6 6 18M6 6l12 12',
@@ -34,7 +35,13 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
-export function Icon({ name, size = 20, className }: { name: IconName; size?: number; className?: string }) {
+export function Icon({ name, size = 20, className, stroke = 1.8 }: {
+  name: IconName;
+  size?: number;
+  className?: string;
+  /** Line width, in the 24-unit drawing (thinner for large icons) */
+  stroke?: number;
+}) {
   return (
     <svg
       width={size}
@@ -42,7 +49,7 @@ export function Icon({ name, size = 20, className }: { name: IconName; size?: nu
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.8}
+      strokeWidth={stroke}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
