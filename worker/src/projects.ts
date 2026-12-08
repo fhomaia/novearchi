@@ -1,0 +1,386 @@
+// Projects API under /api/admin/projects, behind the same sign-in check as the rest of the admin API
+import { EMAIL_RE, MAX_NOTES, field, json, readJson } from './http';
+import { sendMail } from './resend';
+import { fileEmail } from './email';
+import { callName, whatsappLink } from '../../src/briefing/contact';
+import { STAGES, cleanStageData, isFileRef, stageOf, type FileRef, type StageData } from '../../src/projects/stages';
+
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const fileKey = (projectId: string, fileId: string) => `projects/${projectId}/${fileId}`;
+
+interface ProjectRow {
+  id: string;
+  created_at: string;
+  updated_at: string | null;
+  nome: string;
+  cliente: string;
+  telefone: string;
+  email: string;
+  endereco: string;
+  etapa: string;
+  etapa_desde: string;
+  posicao: number;
+  aprovacao: number;
+  obra: number;
+  dados: string;
+  notes: string;
+}
+
+const parseData = (raw: string): StageData => {
+  try {
+    return cleanStageData(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+};
+
+/** A row as the admin app sees it: flags as booleans, stage fields as an object */
+const out = (row: ProjectRow) => ({
+  ...row,
+  aprovacao: row.aprovacao === 1,
+  obra: row.obra === 1,
+  dados: parseData(row.dados),
+});
+
+const FIRST_STAGE = STAGES[0].id;
+
+/** Top of a stage column: just above its first card */
+async function topOf(env: Env, etapa: string): Promise<number> {
+  const row = await env.DB.prepare('SELECT MIN(posicao) AS p FROM projects WHERE etapa = ?1')
+    .bind(etapa)
+    .first<{ p: number | null }>();
+  return (row?.p ?? 1) - 1;
+}
+
+export async function handleProjects(request: Request, env: Env, path: string, by: string): Promise<Response> {
+  if (path === '' && request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT * FROM projects ORDER BY posicao').all<ProjectRow>();
+    return json({ projects: results.map(out) });
+  }
+
+  if (path === '' && request.method === 'POST') {
+    const body = await readJson(request);
+    if (!body) return json({ error: 'invalid_json' }, 400);
+    const nome = field(body.nome);
+    if (!nome) return json({ error: 'missing_name' }, 400);
+    const email = field(body.email);
+    if (email && !EMAIL_RE.test(email)) return json({ error: 'invalid_email' }, 400);
+    const etapa = typeof body.etapa === 'string' && stageOf(body.etapa) ? body.etapa : FIRST_STAGE;
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO projects (id, created_at, nome, cliente, telefone, email, endereco, etapa, etapa_desde, posicao,
+       aprovacao, obra)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?2, ?9, ?10, ?11)`,
+    )
+      .bind(
+        id, now, nome, field(body.cliente), field(body.telefone), email, field(body.endereco), etapa,
+        await topOf(env, etapa), body.aprovacao === true ? 1 : 0, body.obra === true ? 1 : 0,
+      )
+      .run();
+    console.log('project created', { id, by });
+    const row = await env.DB.prepare('SELECT * FROM projects WHERE id = ?1').bind(id).first<ProjectRow>();
+    return json({ project: out(row!) }, 201);
+  }
+
+  const match = path.match(/^\/([0-9a-f-]{36})(?:\/files(?:\/([0-9a-f-]{36})(\/send)?)?)?$/);
+  if (!match) return json({ error: 'not_found' }, 404);
+  const [, id, fileId, send] = match;
+  const isFiles = path.includes('/files');
+  const row = await env.DB.prepare('SELECT * FROM projects WHERE id = ?1').bind(id).first<ProjectRow>();
+  if (!row) return json({ error: 'not_found' }, 404);
+  if (send) return sendFile(request, env, row, fileId, by);
+  if (isFiles) return handleFiles(request, env, row, fileId, by);
+
+  if (request.method === 'GET') return json({ project: out(row) });
+
+  if (request.method === 'PATCH') {
+    const body = await readJson(request);
+    if (!body) return json({ error: 'invalid_json' }, 400);
+    const next = { ...row };
+    const now = new Date().toISOString();
+
+    if (body.nome !== undefined) next.nome = field(body.nome) || row.nome;
+    for (const key of ['cliente', 'telefone', 'endereco'] as const) {
+      if (body[key] !== undefined) next[key] = field(body[key]);
+    }
+    if (body.email !== undefined) {
+      next.email = field(body.email);
+      if (next.email && !EMAIL_RE.test(next.email)) return json({ error: 'invalid_email' }, 400);
+    }
+    if (body.notes !== undefined) {
+      if (typeof body.notes !== 'string') return json({ error: 'invalid_notes' }, 400);
+      next.notes = body.notes.slice(0, MAX_NOTES);
+    }
+    if (body.aprovacao !== undefined) next.aprovacao = body.aprovacao === true ? 1 : 0;
+    if (body.obra !== undefined) next.obra = body.obra === true ? 1 : 0;
+    // Any stage can follow any other, backwards too
+    if (body.etapa !== undefined) {
+      if (typeof body.etapa !== 'string' || !stageOf(body.etapa)) return json({ error: 'invalid_stage' }, 400);
+      if (body.etapa !== row.etapa) {
+        next.etapa = body.etapa;
+        next.etapa_desde = now;
+      }
+    }
+    if (body.posicao !== undefined) {
+      if (typeof body.posicao !== 'number' || !Number.isFinite(body.posicao)) {
+        return json({ error: 'invalid_position' }, 400);
+      }
+      next.posicao = body.posicao;
+    } else if (next.etapa !== row.etapa) {
+      next.posicao = await topOf(env, next.etapa);
+    }
+    // Fields come one stage at a time: {"dados": {"proposta": {...}}} replaces that stage's fields.
+    // Attached files are left as they are: they change only through the files endpoints.
+    if (body.dados !== undefined) {
+      const sent = body.dados && typeof body.dados === 'object' ? (body.dados as Record<string, unknown>) : {};
+      const clean = cleanStageData(sent);
+      const merged = parseData(row.dados);
+      for (const stageId of Object.keys(sent)) {
+        const stage = stageOf(stageId);
+        if (!stage) continue;
+        const fields = { ...clean[stageId] };
+        for (const f of stage.fields) {
+          if (f.type !== 'file') continue;
+          const kept = merged[stageId]?.[f.id];
+          if (kept) fields[f.id] = kept;
+          else delete fields[f.id];
+        }
+        if (Object.keys(fields).length) merged[stageId] = fields;
+        else delete merged[stageId];
+      }
+      next.dados = JSON.stringify(merged);
+    }
+    next.updated_at = now;
+
+    await env.DB.prepare(
+      `UPDATE projects SET nome = ?1, cliente = ?2, telefone = ?3, email = ?4, endereco = ?5, etapa = ?6,
+       etapa_desde = ?7, posicao = ?8, aprovacao = ?9, obra = ?10, dados = ?11, notes = ?12, updated_at = ?13
+       WHERE id = ?14`,
+    )
+      .bind(
+        next.nome, next.cliente, next.telefone, next.email, next.endereco, next.etapa, next.etapa_desde,
+        next.posicao, next.aprovacao, next.obra, next.dados, next.notes, next.updated_at, id,
+      )
+      .run();
+    return json({ project: out(next) });
+  }
+
+  if (request.method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM projects WHERE id = ?1').bind(id).run();
+    // Its attached files go too
+    const listed = await env.FILES.list({ prefix: `projects/${id}/` });
+    if (listed.objects.length) await env.FILES.delete(listed.objects.map((o) => o.key));
+    await env.DB.prepare('DELETE FROM file_shares WHERE project_id = ?1').bind(id).run();
+    console.log('project deleted', { id, by });
+    return json({ ok: true });
+  }
+
+  return json({ error: 'method_not_allowed' }, 405);
+}
+
+/** Where a file field is: the stage and field ids named in the query, if that field takes files */
+function fileField(url: URL): { stage: string; field: string } | null {
+  const stage = stageOf(url.searchParams.get('etapa') ?? '');
+  const field = stage?.fields.find((f) => f.id === url.searchParams.get('campo') && f.type === 'file');
+  return stage && field ? { stage: stage.id, field: field.id } : null;
+}
+
+/** The file fields of a project that point at this file id */
+function holders(data: StageData, fileId: string): { stage: string; field: string }[] {
+  return Object.entries(data).flatMap(([stage, fields]) =>
+    Object.entries(fields)
+      .filter(([, v]) => isFileRef(v) && v.id === fileId)
+      .map(([field]) => ({ stage, field })),
+  );
+}
+
+async function saveData(env: Env, row: ProjectRow, data: StageData): Promise<ProjectRow> {
+  const now = new Date().toISOString();
+  const dados = JSON.stringify(data);
+  await env.DB.prepare('UPDATE projects SET dados = ?1, updated_at = ?2 WHERE id = ?3').bind(dados, now, row.id).run();
+  return { ...row, dados, updated_at: now };
+}
+
+/**
+ * POST   /projects/<id>/files?etapa=<stage>&campo=<field>  body: the file; X-File-Name: its name (URI-encoded)
+ *        Stores it and puts it in that field, replacing (and deleting) the file that was there
+ * GET    /projects/<id>/files/<file id>  the file, to open in the browser
+ * DELETE /projects/<id>/files/<file id>  deletes it and empties the field
+ */
+async function handleFiles(
+  request: Request, env: Env, row: ProjectRow, fileId: string | undefined, by: string,
+): Promise<Response> {
+  const data = parseData(row.dados);
+
+  if (!fileId && request.method === 'POST') {
+    const target = fileField(new URL(request.url));
+    if (!target) return json({ error: 'invalid_field' }, 400);
+    const size = Number(request.headers.get('Content-Length'));
+    if (!request.body || !size) return json({ error: 'empty_file' }, 400);
+    if (size > MAX_FILE_BYTES) return json({ error: 'too_large' }, 413);
+    let name = 'arquivo';
+    try {
+      name = decodeURIComponent(request.headers.get('X-File-Name') ?? '').trim().slice(0, 200) || name;
+    } catch {
+      // keep the default name
+    }
+    const type = (request.headers.get('Content-Type') ?? 'application/octet-stream').slice(0, 100);
+    const ref: FileRef = { id: crypto.randomUUID(), name, size, type, at: new Date().toISOString() };
+    await env.FILES.put(fileKey(row.id, ref.id), request.body, { httpMetadata: { contentType: type } });
+
+    const old = data[target.stage]?.[target.field];
+    data[target.stage] = { ...data[target.stage], [target.field]: ref };
+    const saved = await saveData(env, row, data);
+    if (isFileRef(old)) await dropFile(env, row.id, old.id);
+    console.log('project file uploaded', { project: row.id, file: ref.id, size, by });
+    return json({ project: out(saved) }, 201);
+  }
+
+  if (!fileId) return json({ error: 'method_not_allowed' }, 405);
+  const places = holders(data, fileId);
+  if (!places.length) return json({ error: 'not_found' }, 404);
+
+  if (request.method === 'GET') {
+    const object = await env.FILES.get(fileKey(row.id, fileId));
+    if (!object) return json({ error: 'not_found' }, 404);
+    return fileResponse(object.body, data[places[0].stage][places[0].field] as FileRef);
+  }
+
+  if (request.method === 'DELETE') {
+    for (const { stage, field } of places) {
+      delete data[stage][field];
+      if (!Object.keys(data[stage]).length) delete data[stage];
+    }
+    const saved = await saveData(env, row, data);
+    await dropFile(env, row.id, fileId);
+    console.log('project file deleted', { project: row.id, file: fileId, by });
+    return json({ project: out(saved) });
+  }
+
+  return json({ error: 'method_not_allowed' }, 405);
+}
+
+/** Deletes a stored file and the secret links to it */
+async function dropFile(env: Env, projectId: string, fileId: string) {
+  await env.FILES.delete(fileKey(projectId, fileId));
+  await env.DB.prepare('DELETE FROM file_shares WHERE project_id = ?1 AND file_id = ?2').bind(projectId, fileId).run();
+}
+
+/** 32 url-safe characters (192 random bits), like the briefing links */
+function newToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+/** The secret link to a file, made once and reused while the file stays */
+async function shareLink(env: Env, projectId: string, fileId: string): Promise<string> {
+  const found = await env.DB.prepare('SELECT token FROM file_shares WHERE project_id = ?1 AND file_id = ?2')
+    .bind(projectId, fileId)
+    .first<{ token: string }>();
+  let token = found?.token;
+  if (!token) {
+    token = newToken();
+    await env.DB.prepare('INSERT INTO file_shares (token, project_id, file_id, created_at) VALUES (?1, ?2, ?3, ?4)')
+      .bind(token, projectId, fileId, new Date().toISOString())
+      .run();
+  }
+  // In development the Worker itself answers on localhost
+  return `${env.DEV_ADMIN_EMAIL ? 'http://localhost:8787' : `https://${env.ADMIN_HOST}`}/p/${token}`;
+}
+
+/** Today in Brasília, as a date field stores it (YYYY-MM-DD) */
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+
+const toBase64 = (buffer: ArrayBuffer): string => {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+};
+
+/**
+ * POST /projects/<id>/files/<file id>/send  {"via": "email" | "whatsapp"}
+ * Sends an attached file to the client and records the date in the field the stage names. By email
+ * it goes attached, from the office's address, with the secret link too; for WhatsApp the link
+ * comes back for the admin to open the chat with the message typed in.
+ */
+async function sendFile(request: Request, env: Env, row: ProjectRow, fileId: string, by: string): Promise<Response> {
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  const body = await readJson(request);
+  const via = body?.via;
+  if (via !== 'email' && via !== 'whatsapp') return json({ error: 'invalid_via' }, 400);
+
+  const data = parseData(row.dados);
+  const place = holders(data, fileId)[0];
+  const send = place && stageOf(place.stage)?.fields.find((f) => f.id === place.field)?.send;
+  if (!place || !send) return json({ error: 'not_found' }, 404);
+  const ref = data[place.stage][place.field] as FileRef;
+
+  if (via === 'whatsapp' && !whatsappLink(row.telefone)) return json({ error: 'missing_phone' }, 400);
+  if (via === 'email' && !EMAIL_RE.test(row.email)) return json({ error: 'missing_email' }, 400);
+  const link = await shareLink(env, row.id, fileId);
+
+  if (via === 'email') {
+    const object = await env.FILES.get(fileKey(row.id, fileId));
+    if (!object) return json({ error: 'not_found' }, 404);
+    const { subject, text, html } = fileEmail(callName(row.cliente), send, row.nome, link);
+    try {
+      await sendMail(env, {
+        to: row.email,
+        replyTo: env.MAIL_TO,
+        subject,
+        text,
+        html,
+        attachments: [{ filename: ref.name, content: toBase64(await object.arrayBuffer()) }],
+      });
+    } catch (e) {
+      console.error('file email failed', { project: row.id, error: e instanceof Error ? e.message : String(e) });
+      return json({ error: 'email_failed' }, 502);
+    }
+  }
+
+  data[place.stage] = { ...data[place.stage], [send.dateField]: today() };
+  const saved = await saveData(env, row, data);
+  console.log('project file sent', { project: row.id, file: fileId, via, by });
+  return json({ project: out(saved), link });
+}
+
+/**
+ * GET /p/<token> on the admin host, outside Access: the file behind a secret link, for the client.
+ * Only PDFs and pictures open in the browser; anything else downloads.
+ */
+export async function handleShare(env: Env, token: string): Promise<Response> {
+  const gone = () =>
+    new Response('Este link não está mais disponível. Fale com a Nove Arquitetura para receber um novo.', {
+      status: 404,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': 'noindex' },
+    });
+  if (!/^[A-Za-z0-9_-]{32}$/.test(token)) return gone();
+  const share = await env.DB.prepare('SELECT project_id, file_id FROM file_shares WHERE token = ?1')
+    .bind(token)
+    .first<{ project_id: string; file_id: string }>();
+  if (!share) return gone();
+  const row = await env.DB.prepare('SELECT dados FROM projects WHERE id = ?1').bind(share.project_id).first<{ dados: string }>();
+  const place = row && holders(parseData(row.dados), share.file_id)[0];
+  const object = place && (await env.FILES.get(fileKey(share.project_id, share.file_id)));
+  if (!row || !place || !object) return gone();
+  const ref = parseData(row.dados)[place.stage][place.field] as FileRef;
+  return fileResponse(object.body, ref);
+}
+
+/** A stored file as a response: PDFs and pictures inline, anything else as a sandboxed download */
+function fileResponse(body: ReadableStream, ref: FileRef): Response {
+  const viewable = /^(application\/pdf|image\/(png|jpeg|gif|webp))$/.test(ref.type);
+  return new Response(body, {
+    headers: {
+      'Content-Type': viewable ? ref.type : 'application/octet-stream',
+      'Content-Disposition': `${viewable ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(ref.name)}`,
+      // Chrome won't show a PDF under the sandbox policy; its PDF viewer is isolated from the site anyway
+      ...(ref.type === 'application/pdf' ? {} : { 'Content-Security-Policy': 'sandbox' }),
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex',
+    },
+  });
+}

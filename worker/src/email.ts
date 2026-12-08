@@ -229,3 +229,52 @@ export function inviteEmail(name: string, link: string, minutes: number): EmailP
 </html>`;
   return { subject, text, html };
 }
+
+/**
+ * A file sent to the client (the proposal), attached, from the office's address. `what` says what
+ * it is ("a proposta"), `title` heads the email; the secret link opens the same file.
+ */
+export function fileEmail(
+  name: string,
+  send: { what: string; title: string },
+  project: string,
+  link: string,
+): EmailParts {
+  const hello = name ? `Olá, ${name}!` : 'Olá!';
+  const subject = `${send.title} · ${project} · Nove Arquitetura`;
+  const intro =
+    `Segue ${send.what} do projeto ${project}, em anexo. ` +
+    'Leia com calma e conte com a gente para qualquer ajuste ou dúvida.';
+  const text =
+    `${hello}\n\n${intro}\n\nSe preferir, abra pelo link:\n${link}\n\n` +
+    'Qualquer dúvida, é só responder este e-mail.\n\nNove Arquitetura';
+  const esc = escapeHtml;
+
+  const html = `<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:${CREAM}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${CREAM}">
+<tr><td align="center" style="padding:32px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:6px;font-family:${FONT};color:${INK}">
+  <tr><td align="center" style="padding:28px 32px 20px;border-bottom:1px solid ${RULE}">
+    <img src="${LOGO_URL}" alt="Nove Arquitetura" height="72" style="display:block;height:72px;width:auto;border:0">
+  </td></tr>
+  <tr><td style="padding:32px 32px 8px">
+    <p style="margin:0 0 8px;font-size:12px;letter-spacing:2px;font-weight:bold;color:${ORANGE}">${esc(send.title.toUpperCase())}</p>
+    <h1 style="margin:0 0 16px;font-size:28px;line-height:1.15;color:${BLUE}">${esc(hello)}</h1>
+    <p style="margin:0;font-size:16px;line-height:1.6">${esc(intro)}</p>
+  </td></tr>
+  <tr><td style="padding:24px 32px 32px">
+    <a href="${esc(link)}" style="display:inline-block;padding:15px 28px;border-radius:4px;background:${ORANGE};color:#ffffff;font-size:16px;font-weight:bold;text-decoration:none">Abrir ${esc(send.what.replace(/^(a|o|as|os) /, ''))}</a>
+  </td></tr>
+</table>
+<p style="margin:20px 0 0;font-family:${FONT};font-size:12px;line-height:1.6;color:${MUTED};text-align:center">
+  Qualquer dúvida, é só responder este e-mail.<br>Nove Arquitetura
+</p>
+</td></tr>
+</table>
+</body>
+</html>`;
+  return { subject, text, html };
+}

@@ -1,4 +1,5 @@
 import type { AnswerValue, Answers } from '../../src/briefing/questions';
+import type { FieldValue, StageData } from '../../src/projects/stages';
 
 export interface BriefingItem {
   id: string;
@@ -57,6 +58,37 @@ type Saved = Pick<
   'notes' | 'sent_at' | 'seen_at' | 'nome' | 'saudacao' | 'email' | 'telefone' | 'hidden' | 'updated_at'
 >;
 
+export interface Project {
+  id: string;
+  created_at: string;
+  updated_at: string | null;
+  /** What the office calls the project, e.g. "Apartamento Lourdes" */
+  nome: string;
+  cliente: string;
+  telefone: string;
+  email: string;
+  endereco: string;
+  /** Stage id (see src/projects/stages.ts) and when the project entered it */
+  etapa: string;
+  etapa_desde: string;
+  /** Order inside the stage column, smallest on top */
+  posicao: number;
+  /** Goes through the optional stages: city approval, construction follow-up */
+  aprovacao: boolean;
+  obra: boolean;
+  dados: StageData;
+  notes: string;
+}
+
+export type NewProjectData = Pick<Project, 'nome' | 'cliente' | 'telefone' | 'email' | 'endereco' | 'aprovacao' | 'obra'>;
+
+export type ProjectChanges = Partial<
+  Pick<Project, 'nome' | 'cliente' | 'telefone' | 'email' | 'endereco' | 'etapa' | 'posicao' | 'aprovacao' | 'obra' | 'notes'>
+> & {
+  /** Replaces the fields of the stages given */
+  dados?: Record<string, Record<string, FieldValue>>;
+};
+
 export class ApiError extends Error {
   constructor(public status: number) {
     super(`API ${status}`);
@@ -92,9 +124,48 @@ export const api = {
     request<{ ok: true; sent_at: string; updated_at: string }>(`/briefings/${id}/email`, { method: 'POST' }),
   profile: () => request<{ rows: ProfileRow[] }>('/profile').then((r) => r.rows),
   remove: (id: string) => request<{ ok: true }>(`/briefings/${id}`, { method: 'DELETE' }),
+  projects: () => request<{ projects: Project[] }>('/projects').then((r) => r.projects),
+  project: (id: string) => request<{ project: Project }>(`/projects/${id}`).then((r) => r.project),
+  createProject: (data: NewProjectData) =>
+    request<{ project: Project }>('/projects', { method: 'POST', body: JSON.stringify(data) }).then((r) => r.project),
+  updateProject: (id: string, changes: ProjectChanges) =>
+    request<{ project: Project }>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }).then(
+      (r) => r.project,
+    ),
+  removeProject: (id: string) => request<{ ok: true }>(`/projects/${id}`, { method: 'DELETE' }),
 };
 
 export const pdfUrl = (id: string) => `/api/admin/briefings/${id}/pdf`;
+
+/** Where an attached file of a project opens */
+export const projectFileUrl = (projectId: string, fileId: string) => `/api/admin/projects/${projectId}/files/${fileId}`;
+
+/** Sends a file to a file field of a stage; the project comes back with the field filled */
+export async function uploadProjectFile(projectId: string, etapa: string, campo: string, file: File): Promise<Project> {
+  const query = new URLSearchParams({ etapa, campo });
+  let response: Response;
+  try {
+    response = await fetch(`/api/admin/projects/${projectId}/files?${query}`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+      body: file,
+    });
+  } catch {
+    throw new ApiError(401);
+  }
+  if (!response.ok) throw new ApiError(response.status);
+  return ((await response.json()) as { project: Project }).project;
+}
+
+/** Sends an attached file to the client; for WhatsApp the secret link comes back to put in the message */
+export const sendProjectFile = (projectId: string, fileId: string, via: 'email' | 'whatsapp') =>
+  request<{ project: Project; link: string }>(`/projects/${projectId}/files/${fileId}/send`, {
+    method: 'POST',
+    body: JSON.stringify({ via }),
+  });
+
+export const removeProjectFile = (projectId: string, fileId: string) =>
+  request<{ project: Project }>(`/projects/${projectId}/files/${fileId}`, { method: 'DELETE' }).then((r) => r.project);
 
 /** Name Google gave the signed-in account, through Cloudflare Access (absent in development) */
 export async function accessName(): Promise<string | null> {

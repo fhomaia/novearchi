@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { accessName, api, ApiError, LOGOUT_URL, type BriefingItem } from './api';
+import { accessName, api, ApiError, LOGOUT_URL, type BriefingItem, type Project } from './api';
+import NewProject from './NewProject';
 import { SessionContext, type Session } from './session';
 import { Icon } from './icons';
 import { timeAgo } from './format';
 import { isUnread } from './status';
 import logo from '../../src/assets/logo_9arq_vert_rgb_azul_pos_final_pc-removebg-preview.png';
 
-type Loaded = Pick<Session, 'email' | 'name' | 'briefings'>;
+type Loaded = Pick<Session, 'email' | 'name' | 'briefings' | 'projects'>;
 
 export default function Layout() {
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    Promise.all([api.me(), api.briefings(), accessName()])
-      .then(([me, briefings, name]) => setData({ email: me.email, name: name ?? me.name ?? me.email.split('@')[0], briefings }))
+    Promise.all([api.me(), api.briefings(), api.projects(), accessName()])
+      .then(([me, briefings, projects, name]) =>
+        setData({ email: me.email, name: name ?? me.name ?? me.email.split('@')[0], briefings, projects }),
+      )
       .catch((e) => {
         if (e instanceof ApiError && e.status === 401) window.location.assign('/login');
         else setError(true);
@@ -38,7 +41,21 @@ export default function Layout() {
     setData((d) => d && { ...d, briefings });
   }, []);
 
-  const session = useMemo(() => data && { ...data, patchBriefing, refresh }, [data, patchBriefing, refresh]);
+  const patchProject = useCallback((id: string, project: Project | null) => {
+    setData((d) => {
+      if (!d) return d;
+      const others = d.projects.filter((p) => p.id !== id);
+      return { ...d, projects: project ? [...others, project].sort((a, b) => a.posicao - b.posicao) : others };
+    });
+  }, []);
+
+  const [creatingProject, setCreatingProject] = useState(false);
+  const newProject = useCallback(() => setCreatingProject(true), []);
+
+  const session = useMemo(
+    () => data && { ...data, patchBriefing, refresh, patchProject, newProject },
+    [data, patchBriefing, refresh, patchProject, newProject],
+  );
 
   if (error) {
     return (
@@ -60,6 +77,7 @@ export default function Layout() {
           <Outlet />
         </main>
       </div>
+      {creatingProject && <NewProject onClose={() => setCreatingProject(false)} />}
     </SessionContext.Provider>
   );
 }
@@ -69,7 +87,7 @@ function Sidebar({ session }: { session: Session }) {
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const fresh = session.briefings.filter(isUnread);
-  const inProjects = ['/briefings', '/perfil'].some((p) => location.pathname.startsWith(p));
+  const inProjects = ['/projetos', '/briefings', '/perfil'].some((p) => location.pathname.startsWith(p));
 
   // Close the mobile menu after navigating
   useEffect(() => setMenuOpen(false), [location.pathname]);
@@ -103,6 +121,11 @@ function Sidebar({ session }: { session: Session }) {
           <Notifications fresh={fresh} />
         </div>
 
+        <button type="button" className="btn btn-orange new-project" onClick={session.newProject}>
+          <Icon name="plus" size={18} />
+          Novo projeto
+        </button>
+
         <div className="nav-links">
           <NavLink to="/" end className="nav-item">
             <Icon name="home" />
@@ -120,6 +143,9 @@ function Sidebar({ session }: { session: Session }) {
           </button>
           {projectsOpen && (
             <>
+              <NavLink to="/projetos" className="nav-sub">
+                Quadro de projetos
+              </NavLink>
               <NavLink to="/briefings" className="nav-sub">
                 Briefings
                 {fresh.length > 0 && <span className="count-badge">{fresh.length}</span>}

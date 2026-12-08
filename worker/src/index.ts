@@ -4,6 +4,7 @@ import { parseHidden } from '../../src/briefing/visibility';
 import { briefingPdf } from './pdf';
 import { briefingEmail, briefingFilename } from './email';
 import { handleAdmin } from './admin';
+import { handleShare } from './projects';
 import { sendMail } from './resend';
 
 // Generous for 70 questions with long texts; anything bigger is not a real briefing
@@ -24,6 +25,11 @@ export default {
     }
     if (url.pathname.startsWith('/api/admin/')) {
       return handleAdmin(request, env, url.pathname.slice('/api/admin'.length));
+    }
+    // Secret links to a file sent to a client (the proposal); public, outside Access
+    const adminHost = url.hostname === env.ADMIN_HOST || !!env.DEV_ADMIN_EMAIL;
+    if (adminHost && url.pathname.startsWith('/p/') && request.method === 'GET') {
+      return handleShare(env, url.pathname.slice('/p/'.length));
     }
     // The office area's pages; on any other host (workers.dev) there is nothing else to see
     if (url.hostname === env.ADMIN_HOST) return env.ASSETS.fetch(request);
