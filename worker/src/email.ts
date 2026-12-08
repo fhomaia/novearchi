@@ -234,21 +234,44 @@ export function inviteEmail(name: string, link: string, minutes: number): EmailP
  * A file sent to the client (the proposal), attached, from the office's address. `what` says what
  * it is ("a proposta"), `title` heads the email; the secret link opens the same file.
  */
+/** The parts of the file email the office can rewrite before sending */
+export interface FileEmailText {
+  subject: string;
+  hello: string;
+  message: string;
+}
+
+/** The standard wording, offered in the admin's editor */
+export function fileEmailDefaults(name: string, send: { what: string; title: string }, project: string): FileEmailText {
+  return {
+    subject: `${send.title} · ${project} · Nove Arquitetura`,
+    hello: name ? `Olá, ${name}!` : 'Olá!',
+    message:
+      `Segue ${send.what} do projeto ${project}, em anexo. ` +
+      'Leia com calma e conte com a gente para qualquer ajuste ou dúvida.',
+  };
+}
+
 export function fileEmail(
   name: string,
   send: { what: string; title: string },
   project: string,
   link: string,
+  custom?: Partial<FileEmailText>,
 ): EmailParts {
-  const hello = name ? `Olá, ${name}!` : 'Olá!';
-  const subject = `${send.title} · ${project} · Nove Arquitetura`;
-  const intro =
-    `Segue ${send.what} do projeto ${project}, em anexo. ` +
-    'Leia com calma e conte com a gente para qualquer ajuste ou dúvida.';
+  const standard = fileEmailDefaults(name, send, project);
+  const subject = custom?.subject?.trim() || standard.subject;
+  const hello = custom?.hello?.trim() || standard.hello;
+  const intro = custom?.message?.trim() || standard.message;
   const text =
     `${hello}\n\n${intro}\n\nSe preferir, abra pelo link:\n${link}\n\n` +
     'Qualquer dúvida, é só responder este e-mail.\n\nNove Arquitetura';
   const esc = escapeHtml;
+  // Paragraphs at blank lines, line breaks kept inside them
+  const paragraphs = intro
+    .split(/\n\s*\n/)
+    .map((p) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.6">${esc(p.trim()).replace(/\n/g, '<br>')}</p>`)
+    .join('');
 
   const html = `<!doctype html>
 <html lang="pt-BR">
@@ -263,9 +286,9 @@ export function fileEmail(
   <tr><td style="padding:32px 32px 8px">
     <p style="margin:0 0 8px;font-size:12px;letter-spacing:2px;font-weight:bold;color:${ORANGE}">${esc(send.title.toUpperCase())}</p>
     <h1 style="margin:0 0 16px;font-size:28px;line-height:1.15;color:${BLUE}">${esc(hello)}</h1>
-    <p style="margin:0;font-size:16px;line-height:1.6">${esc(intro)}</p>
+    ${paragraphs}
   </td></tr>
-  <tr><td style="padding:24px 32px 32px">
+  <tr><td style="padding:10px 32px 32px">
     <a href="${esc(link)}" style="display:inline-block;padding:15px 28px;border-radius:4px;background:${ORANGE};color:#ffffff;font-size:16px;font-weight:bold;text-decoration:none">Abrir ${esc(send.what.replace(/^(a|o|as|os) /, ''))}</a>
   </td></tr>
 </table>

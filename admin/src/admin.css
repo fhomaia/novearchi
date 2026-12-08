@@ -720,3 +720,14 @@ button.event { font: inherit; font-size: 12px; border-top: 0; border-right: 0; b
 .person-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--ink); }
 .person-chip { display: inline-flex; align-items: center; gap: 6px; }
 .calendar-page .segmented button { padding: 6px 12px; font-size: 13px; }
+
+/* Proposal email: rewrite and preview before sending */
+.composer { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 12px; background: #fff; border: 1px solid var(--line); }
+.composer-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.composer-head .segmented button { padding: 6px 12px; font-size: 13px; }
+.composer-fields { display: flex; flex-direction: column; gap: 12px; }
+.composer textarea { padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font: inherit; font-size: 14px; line-height: 1.5; color: var(--ink); resize: vertical; }
+.composer-preview { display: flex; flex-direction: column; gap: 6px; }
+.composer-frame { width: 100%; height: 460px; border: 1px solid var(--line-soft); border-radius: 10px; background: #efe8e5; }
+.composer-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.composer-actions .btn { gap: 6px; }

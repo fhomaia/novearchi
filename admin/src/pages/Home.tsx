@@ -14,7 +14,7 @@ export default function Home() {
 
   const figures = projectFigures(projects);
   const kpis: { label: string; value: number | null; note: string; icon: IconName; to?: string }[] = [
-    { label: 'Projetos concluídos', value: figures.done, note: 'na etapa Conclusão', icon: 'check', to: '/projetos' },
+    { label: 'Propostas em andamento', value: figures.proposals, note: 'na etapa Proposta', icon: 'inbox', to: '/projetos' },
     {
       label: 'Briefings aguardando',
       value: waiting.length,
@@ -22,8 +22,8 @@ export default function Home() {
       icon: 'send',
       to: '/briefings?situacao=enviado',
     },
-    { label: 'Propostas em andamento', value: figures.proposals, note: 'na etapa Proposta', icon: 'inbox', to: '/projetos' },
     { label: 'Projetos em andamento', value: figures.ongoing, note: 'do contrato até a obra', icon: 'folder', to: '/projetos' },
+    { label: 'Projetos concluídos', value: figures.done, note: 'na etapa Conclusão', icon: 'check', to: '/projetos' },
   ];
 
   // Latest happenings with briefings, newest first
