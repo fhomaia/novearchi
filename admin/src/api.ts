@@ -256,11 +256,25 @@ export async function uploadProjectFile(projectId: string, etapa: string, campo:
 }
 
 /** Sends an attached file to the client; for WhatsApp the secret link comes back to put in the message */
-export const sendProjectFile = (projectId: string, fileId: string, via: 'email' | 'whatsapp') =>
+/** The parts of the email the office can rewrite; empty ones keep the standard wording */
+export interface EmailText {
+  subject: string;
+  hello: string;
+  message: string;
+}
+
+export const sendProjectFile = (projectId: string, fileId: string, via: 'email' | 'whatsapp', text?: EmailText) =>
   request<{ project: Project; link: string }>(`/projects/${projectId}/files/${fileId}/send`, {
     method: 'POST',
-    body: JSON.stringify({ via }),
+    body: JSON.stringify({ via, ...text }),
   });
+
+/** The email as the client would get it, and the standard wording to start from */
+export const previewProjectEmail = (projectId: string, fileId: string, text?: Partial<EmailText>) =>
+  request<{ to: string; attachment: string; subject: string; html: string; defaults: EmailText }>(
+    `/projects/${projectId}/files/${fileId}/send/preview`,
+    { method: 'POST', body: JSON.stringify(text ?? {}) },
+  );
 
 export const removeProjectFile = (projectId: string, fileId: string) =>
   request<{ project: Project }>(`/projects/${projectId}/files/${fileId}`, { method: 'DELETE' }).then((r) => r.project);

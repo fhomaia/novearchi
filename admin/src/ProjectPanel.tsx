@@ -1,6 +1,7 @@
 import { useEffect, useState, type DragEvent, type FormEvent } from 'react';
 import {
-  api, ApiError, projectFileUrl, removeProjectFile, sendProjectFile, uploadProjectFile, type Project, type ProjectChanges,
+  api, ApiError, previewProjectEmail, projectFileUrl, removeProjectFile, sendProjectFile, uploadProjectFile, type EmailText,
+  type Project, type ProjectChanges,
 } from './api';
 import { useSession } from './session';
 import { Icon } from './icons';
@@ -735,12 +736,12 @@ function SendFile({ project, file, send }: {
     }
   };
 
-  const byEmail = async () => {
+  const byEmail = async (text: EmailText) => {
     if (!file) return;
     setBusy('email');
     setError(null);
     try {
-      const { project: saved } = await sendProjectFile(project.id, file.id, 'email');
+      const { project: saved } = await sendProjectFile(project.id, file.id, 'email', text);
       patchProject(project.id, saved);
       setConfirm(false);
       setDone(`Enviado para ${project.email}. "Enviada em" ficou com a data de hoje.`);
@@ -753,18 +754,14 @@ function SendFile({ project, file, send }: {
 
   return (
     <div className="file-send">
-      {confirm ? (
-        <div className="file-card-actions">
-          <span className="small">
-            Enviar {send.what} para <strong>{project.email}</strong>?
-          </span>
-          <button type="button" className="btn btn-outline btn-compact" onClick={() => setConfirm(false)}>
-            Cancelar
-          </button>
-          <button type="button" className="btn btn-orange btn-compact" disabled={!!busy} onClick={byEmail}>
-            {busy === 'email' ? 'Enviando…' : 'Enviar'}
-          </button>
-        </div>
+      {confirm && file ? (
+        <EmailComposer
+          project={project}
+          file={file}
+          sending={busy === 'email'}
+          onCancel={() => setConfirm(false)}
+          onSend={byEmail}
+        />
       ) : (
         <div className="file-send-buttons">
           <span className="file-field-label">Enviar ao cliente</span>
@@ -802,6 +799,103 @@ function SendFile({ project, file, send }: {
       )}
       {done && <span className="small file-send-done">{done}</span>}
       {error && <span className="error small">{error}</span>}
+    </div>
+  );
+}
+
+/**
+ * The proposal email before it goes: subject, greeting and message to rewrite (starting from the
+ * standard wording), and a preview of exactly what the client gets
+ */
+function EmailComposer({ project, file, sending, onCancel, onSend }: {
+  project: Project;
+  file: FileRef;
+  sending: boolean;
+  onCancel: () => void;
+  onSend: (text: EmailText) => void;
+}) {
+  const [text, setText] = useState<EmailText | null>(null);
+  const [tab, setTab] = useState<'escrever' | 'previa'>('escrever');
+  const [preview, setPreview] = useState<{ subject: string; html: string; attachment: string } | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  // The standard wording to start from
+  useEffect(() => {
+    previewProjectEmail(project.id, file.id).then(
+      (r) => {
+        setText(r.defaults);
+        setPreview(r);
+      },
+      () => setFailed(true),
+    );
+  }, [project.id, file.id]);
+
+  // The preview follows the text, a moment after typing stops
+  useEffect(() => {
+    if (!text || tab !== 'previa') return;
+    const timer = setTimeout(() => {
+      previewProjectEmail(project.id, file.id, text).then(setPreview, () => setFailed(true));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [text, tab, project.id, file.id]);
+
+  if (failed) return <span className="error small">Não foi possível montar o e-mail. Tente de novo.</span>;
+  if (!text) return <span className="small muted">Preparando o e-mail…</span>;
+  const set = (key: keyof EmailText, value: string) => setText((t) => t && { ...t, [key]: value });
+
+  return (
+    <div className="composer">
+      <div className="composer-head">
+        <span className="file-field-label">E-mail para {project.email}</span>
+        <div className="segmented" role="tablist" aria-label="E-mail">
+          <button type="button" role="tab" aria-selected={tab === 'escrever'} aria-pressed={tab === 'escrever'} onClick={() => setTab('escrever')}>
+            Escrever
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'previa'} aria-pressed={tab === 'previa'} onClick={() => setTab('previa')}>
+            Prévia
+          </button>
+        </div>
+      </div>
+
+      {tab === 'escrever' ? (
+        <div className="composer-fields">
+          <label className="field">
+            <span>Assunto</span>
+            <input value={text.subject} onChange={(e) => set('subject', e.target.value)} maxLength={200} />
+          </label>
+          <label className="field">
+            <span>Saudação</span>
+            <input value={text.hello} onChange={(e) => set('hello', e.target.value)} maxLength={200} />
+          </label>
+          <label className="field">
+            <span>Mensagem</span>
+            <textarea rows={6} value={text.message} onChange={(e) => set('message', e.target.value)} maxLength={5000} />
+            <span className="field-hint">Linha em branco separa parágrafos. Embaixo vão o botão para abrir a proposta e o arquivo anexado.</span>
+          </label>
+        </div>
+      ) : (
+        <div className="composer-preview">
+          {preview && (
+            <>
+              <span className="small">
+                <strong>Assunto:</strong> {preview.subject}
+              </span>
+              <span className="small muted">Anexo: {preview.attachment}</span>
+              <iframe title="Prévia do e-mail" sandbox="" srcDoc={preview.html} className="composer-frame" />
+            </>
+          )}
+        </div>
+      )}
+
+      <div className="composer-actions">
+        <button type="button" className="btn btn-outline btn-compact" onClick={onCancel}>
+          Cancelar
+        </button>
+        <button type="button" className="btn btn-orange btn-compact" disabled={sending} onClick={() => onSend(text)}>
+          <Icon name="send" size={14} />
+          {sending ? 'Enviando…' : 'Enviar e-mail'}
+        </button>
+      </div>
     </div>
   );
 }

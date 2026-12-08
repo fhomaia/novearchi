@@ -2,7 +2,7 @@
 import { EMAIL_RE, MAX_NOTES, field, json, readJson } from './http';
 import { sendMail } from './resend';
 import { syncProject } from './google';
-import { fileEmail } from './email';
+import { fileEmail, fileEmailDefaults, type FileEmailText } from './email';
 import { callName, whatsappLink } from '../../src/briefing/contact';
 import { STAGES, cleanStageData, isFileRef, originOf, stageOf, type FileRef, type StageData } from '../../src/projects/stages';
 
@@ -94,12 +94,13 @@ export async function handleProjects(request: Request, env: Env, path: string, b
     return json({ project: out(row!) }, 201);
   }
 
-  const match = path.match(/^\/([0-9a-f-]{36})(?:\/files(?:\/([0-9a-f-]{36})(\/send)?)?)?$/);
+  const match = path.match(/^\/([0-9a-f-]{36})(?:\/files(?:\/([0-9a-f-]{36})(\/send(\/preview)?)?)?)?$/);
   if (!match) return json({ error: 'not_found' }, 404);
-  const [, id, fileId, send] = match;
+  const [, id, fileId, send, preview] = match;
   const isFiles = path.includes('/files');
   const row = await env.DB.prepare('SELECT * FROM projects WHERE id = ?1').bind(id).first<ProjectRow>();
   if (!row) return json({ error: 'not_found' }, 404);
+  if (preview) return previewFile(request, env, row, fileId);
   if (send) return sendFile(request, env, row, fileId, by);
   if (isFiles) return handleFiles(request, env, row, fileId, by);
 
@@ -326,6 +327,38 @@ const toBase64 = (buffer: ArrayBuffer): string => {
  * it goes attached, from the office's address, with the secret link too; for WhatsApp the link
  * comes back for the admin to open the chat with the message typed in.
  */
+const MAX_SUBJECT = 200;
+const MAX_MESSAGE = 5000;
+
+/** The office's rewrite of the email from a request body, trimmed to size */
+function customText(body: Record<string, unknown> | null): Partial<FileEmailText> {
+  const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : undefined);
+  return { subject: text(body?.subject, MAX_SUBJECT), hello: text(body?.hello, MAX_SUBJECT), message: text(body?.message, MAX_MESSAGE) };
+}
+
+/**
+ * POST /projects/<id>/files/<file id>/send/preview  {subject?, hello?, message?}
+ * The email as the client would get it (with a stand-in for the secret link) and the standard wording
+ */
+async function previewFile(request: Request, env: Env, row: ProjectRow, fileId: string): Promise<Response> {
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  const body = await readJson(request);
+  const data = parseData(row.dados);
+  const place = holders(data, fileId)[0];
+  const send = place && stageOf(place.stage)?.fields.find((f) => f.id === place.field)?.send;
+  if (!place || !send) return json({ error: 'not_found' }, 404);
+  const ref = data[place.stage][place.field] as FileRef;
+  const base = env.DEV_ADMIN_EMAIL ? 'http://localhost:8787' : `https://${env.ADMIN_HOST}`;
+  const { subject, html } = fileEmail(callName(row.cliente), send, row.nome, `${base}/p/link-exclusivo`, customText(body));
+  return json({
+    to: row.email,
+    attachment: ref.name,
+    subject,
+    html,
+    defaults: fileEmailDefaults(callName(row.cliente), send, row.nome),
+  });
+}
+
 async function sendFile(request: Request, env: Env, row: ProjectRow, fileId: string, by: string): Promise<Response> {
   if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
   const body = await readJson(request);
@@ -345,7 +378,7 @@ async function sendFile(request: Request, env: Env, row: ProjectRow, fileId: str
   if (via === 'email') {
     const object = await env.FILES.get(fileKey(row.id, fileId));
     if (!object) return json({ error: 'not_found' }, 404);
-    const { subject, text, html } = fileEmail(callName(row.cliente), send, row.nome, link);
+    const { subject, text, html } = fileEmail(callName(row.cliente), send, row.nome, link, customText(body));
     try {
       await sendMail(env, {
         to: row.email,
