@@ -1,9 +1,10 @@
 // Projects API under /api/admin/projects, behind the same sign-in check as the rest of the admin API
 import { EMAIL_RE, MAX_NOTES, field, json, readJson } from './http';
 import { sendMail } from './resend';
+import { syncProject } from './google';
 import { fileEmail } from './email';
 import { callName, whatsappLink } from '../../src/briefing/contact';
-import { STAGES, cleanStageData, isFileRef, stageOf, type FileRef, type StageData } from '../../src/projects/stages';
+import { STAGES, cleanStageData, isFileRef, originOf, stageOf, type FileRef, type StageData } from '../../src/projects/stages';
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const fileKey = (projectId: string, fileId: string) => `projects/${projectId}/${fileId}`;
@@ -17,6 +18,8 @@ interface ProjectRow {
   telefone: string;
   email: string;
   endereco: string;
+  origem: string;
+  origem_detalhe: string;
   etapa: string;
   etapa_desde: string;
   posicao: number;
@@ -44,6 +47,12 @@ const out = (row: ProjectRow) => ({
 
 const FIRST_STAGE = STAGES[0].id;
 
+/** The origin from a request body, with its detail only when that origin asks for one */
+const originFrom = (origem: unknown, detalhe: unknown): { origem: string; origem_detalhe: string } => {
+  const origin = typeof origem === 'string' ? originOf(origem) : undefined;
+  return { origem: origin?.id ?? '', origem_detalhe: origin?.detail ? field(detalhe) : '' };
+};
+
 /** Top of a stage column: just above its first card */
 async function topOf(env: Env, etapa: string): Promise<number> {
   const row = await env.DB.prepare('SELECT MIN(posicao) AS p FROM projects WHERE etapa = ?1')
@@ -68,14 +77,16 @@ export async function handleProjects(request: Request, env: Env, path: string, b
     const etapa = typeof body.etapa === 'string' && stageOf(body.etapa) ? body.etapa : FIRST_STAGE;
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
+    const origin = originFrom(body.origem, body.origem_detalhe);
     await env.DB.prepare(
       `INSERT INTO projects (id, created_at, nome, cliente, telefone, email, endereco, etapa, etapa_desde, posicao,
-       aprovacao, obra)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?2, ?9, ?10, ?11)`,
+       aprovacao, obra, origem, origem_detalhe)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?2, ?9, ?10, ?11, ?12, ?13)`,
     )
       .bind(
         id, now, nome, field(body.cliente), field(body.telefone), email, field(body.endereco), etapa,
         await topOf(env, etapa), body.aprovacao === true ? 1 : 0, body.obra === true ? 1 : 0,
+        origin.origem, origin.origem_detalhe,
       )
       .run();
     console.log('project created', { id, by });
@@ -111,6 +122,9 @@ export async function handleProjects(request: Request, env: Env, path: string, b
     if (body.notes !== undefined) {
       if (typeof body.notes !== 'string') return json({ error: 'invalid_notes' }, 400);
       next.notes = body.notes.slice(0, MAX_NOTES);
+    }
+    if (body.origem !== undefined || body.origem_detalhe !== undefined) {
+      Object.assign(next, originFrom(body.origem ?? row.origem, body.origem_detalhe ?? row.origem_detalhe));
     }
     if (body.aprovacao !== undefined) next.aprovacao = body.aprovacao === true ? 1 : 0;
     if (body.obra !== undefined) next.obra = body.obra === true ? 1 : 0;
@@ -155,14 +169,18 @@ export async function handleProjects(request: Request, env: Env, path: string, b
 
     await env.DB.prepare(
       `UPDATE projects SET nome = ?1, cliente = ?2, telefone = ?3, email = ?4, endereco = ?5, etapa = ?6,
-       etapa_desde = ?7, posicao = ?8, aprovacao = ?9, obra = ?10, dados = ?11, notes = ?12, updated_at = ?13
-       WHERE id = ?14`,
+       etapa_desde = ?7, posicao = ?8, aprovacao = ?9, obra = ?10, dados = ?11, notes = ?12, updated_at = ?13,
+       origem = ?14, origem_detalhe = ?15
+       WHERE id = ?16`,
     )
       .bind(
         next.nome, next.cliente, next.telefone, next.email, next.endereco, next.etapa, next.etapa_desde,
-        next.posicao, next.aprovacao, next.obra, next.dados, next.notes, next.updated_at, id,
+        next.posicao, next.aprovacao, next.obra, next.dados, next.notes, next.updated_at,
+        next.origem, next.origem_detalhe, id,
       )
       .run();
+    // Appointments go to Google Calendar, when connected (a failure there doesn't undo the save)
+    await syncProject(env, id, next);
     return json({ project: out(next) });
   }
 
@@ -172,6 +190,7 @@ export async function handleProjects(request: Request, env: Env, path: string, b
     const listed = await env.FILES.list({ prefix: `projects/${id}/` });
     if (listed.objects.length) await env.FILES.delete(listed.objects.map((o) => o.key));
     await env.DB.prepare('DELETE FROM file_shares WHERE project_id = ?1').bind(id).run();
+    await syncProject(env, id, null);
     console.log('project deleted', { id, by });
     return json({ ok: true });
   }

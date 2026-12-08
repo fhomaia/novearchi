@@ -87,7 +87,7 @@ function Sidebar({ session }: { session: Session }) {
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const fresh = session.briefings.filter(isUnread);
-  const inProjects = ['/projetos', '/briefings', '/perfil'].some((p) => location.pathname.startsWith(p));
+  const inProjects = ['/projetos', '/calendario', '/briefings', '/perfil'].some((p) => location.pathname.startsWith(p));
 
   // Close the mobile menu after navigating
   useEffect(() => setMenuOpen(false), [location.pathname]);
@@ -145,6 +145,9 @@ function Sidebar({ session }: { session: Session }) {
             <>
               <NavLink to="/projetos" className="nav-sub">
                 Quadro de projetos
+              </NavLink>
+              <NavLink to="/calendario" className="nav-sub">
+                Calendário
               </NavLink>
               <NavLink to="/briefings" className="nav-sub">
                 Briefings

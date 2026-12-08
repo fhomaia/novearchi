@@ -10,9 +10,11 @@ export function fieldText(field: StageField, value: FieldValue | undefined): str
   switch (field.type) {
     case 'money':
       return money.format(Number(value));
-    case 'date': {
-      const [y, m, d] = String(value).split('-');
-      return `${d}/${m}/${y}`;
+    case 'date':
+    case 'datetime': {
+      const [day, time] = String(value).split('T');
+      const [y, m, d] = day.split('-');
+      return `${d}/${m}/${y}${time ? ` às ${time}` : ''}`;
     }
     case 'check':
       return value ? 'Sim' : 'Não';

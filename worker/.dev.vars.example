@@ -8,3 +8,6 @@ DEV_ADMIN_NAME=Dev
 ADMIN_EMAILS=dev@example.com
 # Personal links sent by email point to the local site
 FORM_URL=http://localhost:5173/briefing
+# Google Calendar (OAuth client of the Google Cloud project). Empty: the calendar works without Google
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=

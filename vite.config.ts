@@ -65,6 +65,12 @@ export default defineConfig({
     }),
     spaRoutes({
       about: null,
+      privacidade: {
+        title: 'Política de privacidade | Nove Arquitetura',
+        description: 'Como a Nove Arquitetura trata os dados do site, do briefing e da área interna.',
+        image: `${SITE}/og/briefing.jpg`,
+        url: `${SITE}/privacidade/`,
+      },
       // The personal link sent by WhatsApp shows this card under the message
       briefing: {
         title: 'Briefing de projeto | Nove Arquitetura',

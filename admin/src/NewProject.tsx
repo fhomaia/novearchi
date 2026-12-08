@@ -4,6 +4,7 @@ import { api } from './api';
 import { useSession } from './session';
 import { Icon } from './icons';
 import { maskPhone } from './format';
+import OriginPicker from './OriginPicker';
 
 /** Registers a project; it starts in the first stage and opens its page */
 export default function NewProject({ onClose }: { onClose: () => void }) {
@@ -14,6 +15,8 @@ export default function NewProject({ onClose }: { onClose: () => void }) {
   const [telefone, setTelefone] = useState('');
   const [email, setEmail] = useState('');
   const [endereco, setEndereco] = useState('');
+  const [origem, setOrigem] = useState('');
+  const [origemDetalhe, setOrigemDetalhe] = useState('');
   const [aprovacao, setAprovacao] = useState(false);
   const [obra, setObra] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -36,7 +39,9 @@ export default function NewProject({ onClose }: { onClose: () => void }) {
     setSaving(true);
     setError(null);
     try {
-      const project = await api.createProject({ nome, cliente, telefone, email, endereco, aprovacao, obra });
+      const project = await api.createProject({
+        nome, cliente, telefone, email, endereco, aprovacao, obra, origem, origem_detalhe: origemDetalhe,
+      });
       patchProject(project.id, project);
       onClose();
       navigate(`/projetos?projeto=${project.id}`);
@@ -91,6 +96,14 @@ export default function NewProject({ onClose }: { onClose: () => void }) {
           <span>Endereço da obra</span>
           <input value={endereco} onChange={(e) => setEndereco(e.target.value)} maxLength={200} />
         </label>
+        <OriginPicker
+          origem={origem}
+          detalhe={origemDetalhe}
+          onChange={(o, d) => {
+            setOrigem(o);
+            setOrigemDetalhe(d);
+          }}
+        />
         <fieldset className="checks">
           <legend className="muted small">Etapas opcionais</legend>
           <label>

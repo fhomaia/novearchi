@@ -1,0 +1,20 @@
+.privacy {
+  /* The site's body is a centered flex box that doesn't scroll: this page covers it and scrolls itself */
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  background: #efe8e5;
+  color: #393536;
+  font-family: 'Poppins', sans-serif;
+  font-weight: 300;
+  line-height: 1.65;
+}
+.privacy-header { padding: 28px 24px 0; max-width: 760px; margin: 0 auto; }
+.privacy-logo { height: 72px; width: auto; }
+.privacy-main { max-width: 760px; margin: 0 auto; padding: 24px 24px 72px; font-size: 16px; }
+.privacy h1 { color: #2c3696; font-weight: 500; font-size: 32px; margin: 12px 0 4px; }
+.privacy h2 { color: #2c3696; font-weight: 500; font-size: 20px; margin: 32px 0 8px; }
+.privacy-date { color: #6b6667; font-size: 14px; margin: 0 0 24px; }
+.privacy ul { padding-left: 20px; }
+.privacy li { margin-bottom: 8px; }
+.privacy a { color: #c2410c; }

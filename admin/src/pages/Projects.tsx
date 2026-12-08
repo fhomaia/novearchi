@@ -111,7 +111,7 @@ export default function Projects() {
       </div>
       {problem && <p className="error">{problem}</p>}
 
-      <div className="projects-body">
+      <div className={`projects-body${open ? ' has-panel' : ''}`}>
         {projects.length === 0 ? (
           <section className="panel projects-empty">
             <p className="empty">Nenhum projeto ainda. Clique em "Novo projeto" para cadastrar o primeiro.</p>
