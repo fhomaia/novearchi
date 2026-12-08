@@ -245,6 +245,8 @@ export interface Appointment {
   end?: string;
   /** Emails invited to it */
   guests?: string[];
+  /** Who made it, for events made in the calendar (the projects' appointments don't say) */
+  by?: string;
 }
 
 /**

@@ -121,6 +121,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export interface TeamMember {
+  email: string;
+  /** As Google gave it at their last sign-in; null until they open the admin */
+  name: string | null;
+}
+
 /** An event made in the calendar, apart from the projects' appointments */
 export interface CalendarEvent {
   id: string;
@@ -201,7 +207,10 @@ export const google = {
 };
 
 export const api = {
-  me: () => request<{ email: string; name: string | null }>('/me'),
+  /** Who is signed in, and the team's emails (fixed order: the calendar's colours by person) */
+  me: () => request<{ email: string; name: string | null; team: TeamMember[] }>('/me'),
+  /** Keeps the signed-in member's name for the others to see (the calendar's legend) */
+  saveName: (name: string) => request<{ ok: true }>('/me/name', { method: 'PUT', body: JSON.stringify({ name }) }),
   briefings: () => request<{ briefings: BriefingItem[] }>('/briefings').then((r) => r.briefings),
   briefing: (id: string) => request<{ briefing: Briefing }>(`/briefings/${id}`).then((r) => r.briefing),
   create: (contact: { nome: string; saudacao: string; telefone: string; email: string; hidden: string[] }) =>

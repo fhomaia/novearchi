@@ -8,7 +8,7 @@ import { timeAgo } from './format';
 import { isUnread } from './status';
 import logo from '../../src/assets/logo_9arq_vert_rgb_azul_pos_final_pc-removebg-preview.png';
 
-type Loaded = Pick<Session, 'email' | 'name' | 'briefings' | 'projects' | 'events'>;
+type Loaded = Pick<Session, 'email' | 'name' | 'briefings' | 'projects' | 'events' | 'team'>;
 
 export default function Layout() {
   const [data, setData] = useState<Loaded | null>(null);
@@ -16,9 +16,14 @@ export default function Layout() {
 
   useEffect(() => {
     Promise.all([api.me(), api.briefings(), api.projects(), eventsApi.list(), accessName()])
-      .then(([me, briefings, projects, events, name]) =>
-        setData({ email: me.email, name: name ?? me.name ?? me.email.split('@')[0], briefings, projects, events }),
-      )
+      .then(([me, briefings, projects, events, name]) => {
+        const mine = name ?? me.name;
+        const team = (me.team ?? []).map((t) => (t.email === me.email && mine ? { ...t, name: mine } : t));
+        setData({ email: me.email, name: mine ?? me.email.split('@')[0], briefings, projects, events, team });
+        // The name Google gave goes to the others' legend, when it changed
+        const stored = me.team?.find((t) => t.email === me.email)?.name;
+        if (mine && mine !== stored) api.saveName(mine).catch(() => {});
+      })
       .catch((e) => {
         if (e instanceof ApiError && e.status === 401) window.location.assign('/login');
         else setError(true);

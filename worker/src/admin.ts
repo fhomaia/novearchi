@@ -1,6 +1,6 @@
 // Admin API under /api/admin/*, used by the office area at admin.9arquitetura.com.br
 import { type Answers } from '../../src/briefing/questions';
-import { adminEmail } from './access';
+import { adminEmail, allowedEmails } from './access';
 import { briefingPdf } from './pdf';
 import { briefingFilename, inviteEmail } from './email';
 import { sendMail } from './resend';
@@ -91,7 +91,28 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
 
   if (path === '/me' && request.method === 'GET') {
     // In production the name comes from Google through Access (see accessName in the admin app)
-    return json({ email, name: env.DEV_ADMIN_EMAIL ? env.DEV_ADMIN_NAME ?? null : null });
+    // The team, in a fixed order (the calendar gives each one a colour by it), with the names known
+    const { results } = await env.DB.prepare('SELECT email, name FROM team_names').all<{ email: string; name: string }>();
+    const names = new Map(results.map((r) => [r.email, r.name]));
+    return json({
+      email,
+      name: env.DEV_ADMIN_EMAIL ? env.DEV_ADMIN_NAME ?? null : null,
+      team: [...allowedEmails(env)].sort().map((e) => ({ email: e, name: names.get(e) ?? null })),
+    });
+  }
+
+  // The signed-in member's name, as the admin app read it from Google at sign-in
+  if (path === '/me/name' && request.method === 'PUT') {
+    const body = await readJson(request);
+    const name = field(body?.name);
+    if (!name) return json({ error: 'missing_name' }, 400);
+    await env.DB.prepare(
+      `INSERT INTO team_names (email, name, updated_at) VALUES (?1, ?2, ?3)
+       ON CONFLICT (email) DO UPDATE SET name = ?2, updated_at = ?3`,
+    )
+      .bind(email, name, new Date().toISOString())
+      .run();
+    return json({ ok: true });
   }
 
   if (path === '/briefings' && request.method === 'GET') {

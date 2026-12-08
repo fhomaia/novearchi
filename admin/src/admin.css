@@ -715,3 +715,8 @@ button.event { font: inherit; font-size: 12px; border-top: 0; border-right: 0; b
 .project-status.tone-late { background: #fde2dc; color: #b42318; }
 .project-status.tone-info { background: #eceefa; color: var(--blue); }
 .project-status.tone-done { background: #e6f2ea; color: #1f7a3f; }
+
+/* Calendar coloured by who set each appointment */
+.person-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--ink); }
+.person-chip { display: inline-flex; align-items: center; gap: 6px; }
+.calendar-page .segmented button { padding: 6px 12px; font-size: 13px; }

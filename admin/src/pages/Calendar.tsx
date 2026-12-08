@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import React, { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useSession } from '../session';
 import { Icon } from '../icons';
@@ -16,6 +16,15 @@ const KINDS: { id: Kind; label: string }[] = [
 ];
 const WEEKDAYS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
 const MAX_PER_DAY = 4;
+/**
+ * Events made in the calendar take the colour of who made them: one per team member, in the team's
+ * order, apart from the kinds' colours (orange, blue, green)
+ */
+const PERSON_COLORS = ['#8a4fc2', '#c2185b', '#00838f', '#8d6e63', '#5c6bc0', '#b8860b'];
+const UNKNOWN_COLOR = '#9a9597';
+
+/** The member's name; before they ever open the admin, the part of the email before @ */
+const personName = (member: { email: string; name: string | null }) => member.name ?? member.email.split('@')[0];
 
 /** Today in Brasília, YYYY-MM-DD */
 const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
@@ -36,7 +45,17 @@ const projectLink = (a: Appointment) => `/projetos?projeto=${a.projectId}`;
 
 /** Month view of the appointments in the projects' fields (meetings, visits, deliveries) and a list of the next ones */
 export default function Calendar() {
-  const { projects, events } = useSession();
+  const { projects, events, team, email: me } = useSession();
+  const colorOf = (by?: string) => {
+    const i = by ? team.findIndex((t) => t.email === by) : -1;
+    return i >= 0 ? PERSON_COLORS[i % PERSON_COLORS.length] : UNKNOWN_COLOR;
+  };
+  /** An event made in the calendar in its maker's colour; the projects' appointments keep their kind's */
+  const paint = (a: Appointment) =>
+    a.kind === 'evento'
+      ? ({ ['--kind' as string]: colorOf(a.by), ['--kind-soft' as string]: `${colorOf(a.by)}1f` } as React.CSSProperties)
+      : undefined;
+  const makers = team.filter((t) => events.some((e) => e.created_by === t.email));
   const today = todayIso();
   // The month shown lives in the URL (?mes=2026-12), so going back to it keeps the place
   const [params, setParams] = useSearchParams();
@@ -63,7 +82,7 @@ export default function Calendar() {
           const { date, time, end } = splitDateTime(e.quando);
           const project = projects.find((p) => p.id === e.project_id);
           return {
-            projectId: e.project_id ?? '', project: e.titulo, stage: 'evento', field: e.id,
+            projectId: e.project_id ?? '', project: e.titulo, stage: 'evento', field: e.id, by: e.created_by,
             title: project ? project.nome : 'Evento', kind: 'evento', date, ...(time ? { time } : {}), ...(end ? { end } : {}),
           };
         }),
@@ -140,6 +159,7 @@ export default function Calendar() {
         <button
           type="button"
           className={`event kind-evento${openId === a.field ? ' is-open' : ''}`}
+          style={paint(a)}
           title={`${a.time ? `${a.time}${a.end ? `–${a.end}` : ''} · ` : ''}${a.project}`}
           onClick={() => setParam({ evento: a.field, dia: null })}
         >
@@ -147,7 +167,7 @@ export default function Calendar() {
           <span className="event-text">{a.project}</span>
         </button>
       ) : (
-        <Link to={projectLink(a)} className={`event kind-${a.kind}`} title={`${a.time ? `${a.time}${a.end ? `–${a.end}` : ''} · ` : ''}${a.title} · ${a.project}`}>
+        <Link to={projectLink(a)} className={`event kind-${a.kind}`} style={paint(a)} title={`${a.time ? `${a.time}${a.end ? `–${a.end}` : ''} · ` : ''}${a.title} · ${a.project}`}>
           {a.time && <span className="event-time">{a.time}</span>}
           <span className="event-text">{a.project}</span>
         </Link>
@@ -207,6 +227,19 @@ export default function Calendar() {
           })}
         </div>
       </div>
+
+      {makers.length > 0 && !hidden.includes('evento') && (
+        <div className="person-legend" aria-label="Eventos por quem criou">
+          <span className="muted">Eventos criados por:</span>
+          {makers.map((member) => (
+            <span key={member.email} className="person-chip">
+              <span className="kind-dot" style={{ background: colorOf(member.email) }} aria-hidden="true" />
+              {personName(member)}
+              {member.email === me ? ' (você)' : ''}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="calendar-body">
         <section className="panel month" aria-label={monthTitle(year, month)}>
@@ -277,6 +310,7 @@ export default function Calendar() {
                   <Link
                     to={a.kind === 'evento' ? `/calendario?evento=${a.field}` : projectLink(a)}
                     className={`upcoming-item kind-${a.kind}`}
+                    style={paint(a)}
                   >
                     <span className="upcoming-date">
                       <strong>{a.date.slice(8, 10)}</strong>
