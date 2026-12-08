@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from './api';
+import { api, type BriefingItem } from './api';
 import { useSession } from './session';
 import { Icon } from './icons';
 import QuestionPicker from './QuestionPicker';
-import { minutesOf, questionsCount, questionsSummary } from './questions';
+import { minutesOf, questionsSummary } from './questions';
+import BriefingSearch from './BriefingSearch';
+import { maskPhone } from './format';
 import { inviteMessage, whatsappInvite } from './status';
-import { whatsappLink } from '../../src/briefing/contact';
+import { callName, whatsappLink } from '../../src/briefing/contact';
 
 type Channel = 'whatsapp' | 'email';
 const CHANNELS: { id: Channel; label: string; icon: 'phone' | 'mail'; needs: string }[] = [
@@ -19,16 +21,17 @@ export default function NewBriefing({ onClose }: { onClose: () => void }) {
   const { refresh, briefings } = useSession();
   const navigate = useNavigate();
   const [nome, setNome] = useState('');
+  const [saudacao, setSaudacao] = useState('');
   const [telefone, setTelefone] = useState('');
   const [email, setEmail] = useState('');
   const [hidden, setHidden] = useState<string[]>([]);
   // Briefing whose questions were copied; cleared once the questions are changed by hand
-  const [source, setSource] = useState('');
+  const [source, setSource] = useState<BriefingItem | null>(null);
   // Only briefings made here can have a custom set of questions (imported ones asked them all)
   const sources = briefings.filter((b) => b.token);
-  const copyFrom = (id: string) => {
-    setSource(id);
-    setHidden(sources.find((b) => b.id === id)?.hidden ?? []);
+  const copyFrom = (b: BriefingItem | null) => {
+    setSource(b);
+    setHidden(b?.hidden ?? []);
   };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,9 +67,9 @@ export default function NewBriefing({ onClose }: { onClose: () => void }) {
     // Opened during the click, or the browser blocks it as a pop-up; filled in once the link exists
     const chat = send && sendBy === 'whatsapp' ? window.open('', '_blank') : null;
     try {
-      const { id, token } = await api.create({ nome, telefone, email, hidden });
+      const { id, token } = await api.create({ nome, saudacao, telefone, email, hidden });
       if (send && sendBy === 'whatsapp') {
-        const target = whatsappInvite(telefone, inviteMessage(nome, token, minutesOf(hidden)))!;
+        const target = whatsappInvite(telefone, inviteMessage(callName(nome, saudacao), token, minutesOf(hidden)))!;
         if (chat) chat.location.href = target;
         else window.location.href = target;
         await api.update(id, { sent: true });
@@ -103,11 +106,21 @@ export default function NewBriefing({ onClose }: { onClose: () => void }) {
           <input ref={first} value={nome} onChange={(e) => setNome(e.target.value)} maxLength={200} required />
         </label>
         <label className="field">
+          <span>Como chamar no formulário</span>
+          <input
+            value={saudacao}
+            onChange={(e) => setSaudacao(e.target.value)}
+            placeholder={callName(nome) || 'Ex.: Ana e Pedro'}
+            maxLength={200}
+          />
+          <small className="field-hint">Opcional. Vazio, o formulário usa o primeiro nome.</small>
+        </label>
+        <label className="field">
           <span>Telefone / WhatsApp</span>
           <input
             type="tel"
             value={telefone}
-            onChange={(e) => setTelefone(e.target.value)}
+            onChange={(e) => setTelefone(maskPhone(e.target.value))}
             placeholder="(31) 99999-0000"
             maxLength={40}
           />
@@ -122,23 +135,21 @@ export default function NewBriefing({ onClose }: { onClose: () => void }) {
             <span className="muted small">{questionsSummary(hidden)}</span>
           </div>
           {sources.length > 0 && (
-            <label className="picker-copy">
-              <span className="muted small">Copiar as perguntas de</span>
-              <select className="select" value={source} onChange={(e) => copyFrom(e.target.value)}>
-                <option value="">Nenhum briefing</option>
-                {sources.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.nome} · {questionsCount(b.hidden)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="picker-copy">
+              <span className="muted small">Copiar as perguntas de outro briefing</span>
+              <BriefingSearch
+                briefings={sources}
+                chosen={source}
+                onChoose={copyFrom}
+                label="Copiar as perguntas de outro briefing"
+              />
+            </div>
           )}
           <QuestionPicker
             hidden={hidden}
             onChange={(next) => {
               setHidden(next);
-              setSource('');
+              setSource(null);
             }}
           />
         </div>

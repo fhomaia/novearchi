@@ -24,6 +24,8 @@ export interface BriefingItem {
 export interface Briefing extends Omit<BriefingItem, 'orcamento' | 'orcamento_extra' | 'inicio' | 'estilo'> {
   answers: Answers | null;
   notes: string;
+  /** How the form and the invite greet the client ("Ana e Pedro"); empty means the first name */
+  saudacao: string;
 }
 
 /** One briefing as the profile charts see it: dates and the answers they count, no contact */
@@ -43,6 +45,7 @@ export interface BriefingChanges {
   sent?: boolean;
   seen?: boolean;
   nome?: string;
+  saudacao?: string;
   telefone?: string;
   email?: string;
   /** Only while the briefing is not answered */
@@ -51,7 +54,7 @@ export interface BriefingChanges {
 
 type Saved = Pick<
   Briefing,
-  'notes' | 'sent_at' | 'seen_at' | 'nome' | 'email' | 'telefone' | 'hidden' | 'updated_at'
+  'notes' | 'sent_at' | 'seen_at' | 'nome' | 'saudacao' | 'email' | 'telefone' | 'hidden' | 'updated_at'
 >;
 
 export class ApiError extends Error {
@@ -80,7 +83,7 @@ export const api = {
   me: () => request<{ email: string; name: string | null }>('/me'),
   briefings: () => request<{ briefings: BriefingItem[] }>('/briefings').then((r) => r.briefings),
   briefing: (id: string) => request<{ briefing: Briefing }>(`/briefings/${id}`).then((r) => r.briefing),
-  create: (contact: { nome: string; telefone: string; email: string; hidden: string[] }) =>
+  create: (contact: { nome: string; saudacao: string; telefone: string; email: string; hidden: string[] }) =>
     request<{ id: string; token: string }>('/briefings', { method: 'POST', body: JSON.stringify(contact) }),
   update: (id: string, changes: BriefingChanges) =>
     request<Saved>(`/briefings/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }),

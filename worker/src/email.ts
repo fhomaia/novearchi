@@ -187,10 +187,9 @@ function slug(text: string): string {
   );
 }
 
-/** The personal link as the client receives it by email, from the office's address */
-export function inviteEmail(nome: string, link: string, minutes: number): EmailParts {
-  const first = nome.trim().split(/\s+/)[0] ?? '';
-  const hello = first ? `Olá, ${first}!` : 'Olá!';
+/** The personal link as the client receives it by email, from the office's address; `name` as the greeting calls them */
+export function inviteEmail(name: string, link: string, minutes: number): EmailParts {
+  const hello = name ? `Olá, ${name}!` : 'Olá!';
   const subject = 'Briefing do seu projeto · Nove Arquitetura';
   const intro =
     'Para começarmos o seu projeto, preparamos um briefing rapidinho sobre como você vive e o que sonha para o ' +

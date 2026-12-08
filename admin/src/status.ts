@@ -23,11 +23,13 @@ const FORM_URL = import.meta.env.DEV ? 'http://localhost:5173/briefing' : 'https
 
 export const inviteLink = (token: string) => `${FORM_URL}?c=${token}`;
 
-/** The text sent with the link; `minutes` is the estimate for the questions this client gets */
-export const inviteMessage = (nome: string, token: string, minutes = 15) => {
-  const first = nome.trim().split(/\s+/)[0];
+/**
+ * The text sent with the link; `name` is how the greeting calls the client (see callName) and
+ * `minutes` the estimate for the questions this client gets
+ */
+export const inviteMessage = (name: string, token: string, minutes = 15) => {
   return (
-    `Olá${first ? `, ${first}` : ''}! Aqui é da Nove Arquitetura. Para começarmos o seu projeto, preparamos um ` +
+    `Olá${name ? `, ${name}` : ''}! Aqui é da Nove Arquitetura. Para começarmos o seu projeto, preparamos um ` +
     `briefing rapidinho sobre como você vive e o que sonha para o espaço. Leva uns ${minutes} minutos e as respostas ` +
     `ficam salvas se precisar parar no meio:\n${inviteLink(token)}`
   );

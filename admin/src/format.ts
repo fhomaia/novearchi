@@ -42,3 +42,24 @@ export const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? '';
 
 /** How the home page greets the signed-in account: the first name, or the office's full name */
 export const greetingName = (name: string) => (/^nove arquitetura$/i.test(name.trim()) ? 'Nove Arquitetura' : firstName(name));
+
+/**
+ * Brazilian phone as it is typed: "(31) 99999-0000", or "(31) 3333-0000" for landlines.
+ * Separators only appear once a digit follows them, so backspace never gets stuck on one.
+ * Numbers starting with "+" are left alone (foreign numbers have other formats).
+ */
+export function maskPhone(value: string): string {
+  if (value.trimStart().startsWith('+')) return value;
+  let d = value.replace(/\D/g, '').replace(/^0+/, '');
+  if (d.length > 11 && d.startsWith('55')) d = d.slice(2); // pasted with the country code
+  d = d.slice(0, 11);
+  if (d.length <= 2) return d && `(${d}`;
+  const ddd = `(${d.slice(0, 2)}) `;
+  const rest = d.slice(2);
+  const head = rest.length === 9 ? 5 : 4; // 9 digits after the area code: mobile
+  return rest.length <= head ? ddd + rest : `${ddd}${rest.slice(0, head)}-${rest.slice(head)}`;
+}
+
+/** Lowercase without accents, for searching names */
+export const searchable = (text: string) =>
+  text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();

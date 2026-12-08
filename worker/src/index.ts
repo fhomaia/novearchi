@@ -60,6 +60,7 @@ async function handleBriefing(request: Request, env: Env, url: URL): Promise<Res
     if (!invite) return json({ error: 'invalid_invite' }, 404);
     return json({
       nome: invite.nome,
+      saudacao: invite.saudacao,
       email: invite.email,
       telefone: invite.telefone,
       answered: invite.answered_at !== null,
@@ -129,6 +130,7 @@ async function handleBriefing(request: Request, env: Env, url: URL): Promise<Res
 interface Invite {
   id: string;
   nome: string;
+  saudacao: string;
   email: string;
   telefone: string;
   answered_at: string | null;
@@ -138,7 +140,7 @@ interface Invite {
 async function findInvite(env: Env, token: string | null): Promise<Invite | null> {
   // Tokens are 32 url-safe characters (see newToken in admin.ts)
   if (!token || !/^[A-Za-z0-9_-]{32}$/.test(token)) return null;
-  return env.DB.prepare('SELECT id, nome, email, telefone, answered_at, hidden FROM briefings WHERE token = ?1')
+  return env.DB.prepare('SELECT id, nome, saudacao, email, telefone, answered_at, hidden FROM briefings WHERE token = ?1')
     .bind(token)
     .first<Invite>();
 }
