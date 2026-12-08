@@ -211,7 +211,27 @@ export const google = {
   events: (from: string, to: string) =>
     request<{ events: OuterEvent[] }>(`/google/events?from=${from}&to=${to}`).then((r) => r.events),
   disconnect: () => request<{ ok: true }>('/google', { method: 'DELETE' }),
+  /** Invitations sent by hand (saving never emails guests) */
+  invites: () => request<{ invites: InviteView[] }>('/google/convites').then((r) => r.invites),
+  /** Emails the guests Google's invitation, or its update, for one appointment */
+  sendInvite: (owner: string, slot: string, evento = false) =>
+    request<{ invites: InviteView[] }>('/google/convites', {
+      method: 'POST',
+      body: JSON.stringify({ owner, slot, evento }),
+    }).then((r) => r.invites),
 };
+
+/** An invitation sent to an appointment's guests */
+export interface InviteView {
+  /** Project id, or the calendar event's id */
+  owner: string;
+  /** "stage.field" of a project's appointment, or "evento" */
+  slot: string;
+  sent_at: string;
+  guests: string[];
+  /** The time or the guests changed after it was sent */
+  outdated: boolean;
+}
 
 export const api = {
   /** Who is signed in, and the team's emails (fixed order: the calendar's colours by person) */

@@ -654,12 +654,17 @@ export function ProjectPlan({
     const outside = (e: MouseEvent) => {
       if (!(e.target as Element).closest?.('.seq-chips-wrap')) setOpen({});
     };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen({});
+    // Esc closes only this (caught first, so the panel around stays open)
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen({});
+    };
     document.addEventListener('mousedown', outside);
-    document.addEventListener('keydown', esc);
+    document.addEventListener('keydown', esc, true);
     return () => {
       document.removeEventListener('mousedown', outside);
-      document.removeEventListener('keydown', esc);
+      document.removeEventListener('keydown', esc, true);
     };
   }, [anyOpen]);
 

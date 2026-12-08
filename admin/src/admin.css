@@ -538,19 +538,12 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
 .dropzone:hover, .dropzone:focus-within { border-color: var(--orange-light); }
 .dropzone.is-over { border-color: var(--orange); background: var(--orange-soft); color: var(--orange-dark); }
 .dropzone.is-busy { cursor: progress; opacity: .7; }
-.file-card.is-over { border-color: var(--orange); background: var(--orange-soft); }
-.file-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
-.file-card-name { display: flex; align-items: flex-start; gap: 10px; color: var(--blue); text-decoration: none; font-size: 14px; font-weight: 500; word-break: break-word; }
-.file-card-name:hover { text-decoration: underline; }
-.file-card-name .muted { display: block; font-weight: 400; color: var(--muted); text-decoration: none; }
-.file-card-name svg { flex: none; margin-top: 1px; }
 .file-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .file-send { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
 .file-send-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .file-send-buttons > span { grid-column: 1 / -1; }
 .file-send-buttons .btn { gap: 6px; }
 .file-send-buttons .btn:disabled { cursor: not-allowed; }
-.file-hint { flex-basis: 100%; }
 .file-send-done { color: #1f7a3f; }
 
 /* With a card open, the board steps back: blurred and faded; a click on it still closes the card */
@@ -630,7 +623,9 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
 .datetime-field, .appointment { grid-column: 1 / -1; border: 0; margin: 0; padding: 0; min-width: 0; }
 .datetime-field legend, .appointment legend { padding: 0; margin-bottom: 6px; }
 .datetime-inputs { display: flex; gap: 8px; align-items: center; }
-.datetime-inputs input[type='date'] { flex: 1 1 0; min-width: 0; }
+.datetime-inputs .date-input { flex: 1 1 0; min-width: 0; }
+/* Times are typed, or picked on the grid of times below: no native clock */
+.datetime-inputs input[type='time']::-webkit-calendar-picker-indicator { display: none; }
 .datetime-inputs .field-select { flex: 0 0 120px; }
 .datetime-inputs .icon-btn { flex: none; }
 .datetime-spelled { color: var(--ink); }
@@ -913,3 +908,33 @@ button.event { font: inherit; font-size: 12px; border-top: 0; border-right: 0; b
 .quota.is-low { color: #8a4417; }
 .quota.is-low .quota-bar > span { background: var(--orange); }
 .quota.is-out { color: #b42318; }
+/* The proposal's answer: buttons in the panel, a tag on the card */
+.proposal-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.proposal-answer .file-field-label { flex-basis: 100%; font-size: 14px; }
+.proposal-answer-buttons, .proposal-answer-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.proposal-answer-confirm .small { margin-right: 4px; }
+.proposal-answer-result { display: inline-flex; align-items: center; gap: 8px; flex: 1; font-size: 14px; }
+.proposal-answer.is-aceita { background: #e4f2ea; border-color: #c4e2d0; color: #23744a; }
+.proposal-answer.is-recusada { background: #fdecea; border-color: #f5cdc7; color: #b42318; }
+.btn-green { background: #2f8f5b; color: #fff; }
+.btn-green:hover { background: #23744a; color: #fff; }
+.btn-outline-danger { background: #fff; border-color: #e3a59c; color: #b42318; }
+.btn-outline-danger:hover { background: #fdecea; }
+.answer-tag { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.5; }
+.answer-tag.is-aceita { background: #e4f2ea; color: #23744a; }
+.answer-tag.is-recusada { background: #fdecea; color: #b42318; }
+/* Google's invitation of an appointment, sent by hand */
+.invite-box { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #f3f4fb; color: var(--muted); }
+.invite-box-text { flex: 1 1 220px; display: inline-flex; align-items: center; gap: 6px; }
+.invite-box.is-sent { background: #e4f2ea; color: #23744a; }
+.invite-box.is-outdated { background: var(--orange-soft); color: #8a4417; }
+p.invite-box { display: block; }
+.status-line { display: inline-flex; align-items: center; gap: 6px; }
+/* The projects' list grouped by stage: a heading per stage that folds its rows */
+.table-tools { display: flex; justify-content: flex-end; padding-bottom: 10px; }
+.table-tools .check-field { font-size: 13px; color: var(--muted); }
+.table-group-head th { padding: 14px 8px 6px; background: none; border-bottom: 1px solid var(--line); }
+.table-group-head button { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; font: inherit; font-size: 14px; font-weight: 600; color: var(--blue); cursor: pointer; }
+.table-group-head button svg { transition: transform .15s; }
+.table-group-head button[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.table-group-head .board-count { background: var(--line-soft); }

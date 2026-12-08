@@ -1,15 +1,20 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { events as eventsApi, type CalendarEvent } from './api';
 import { useSession } from './session';
 import { Icon } from './icons';
 import AppointmentPicker from './AppointmentPicker';
 import GuestsInput from './GuestsInput';
 import { callName } from '../../src/briefing/contact';
-import { splitDateTime, validWhen } from '../../src/projects/stages';
+import { parseGuests, splitDateTime, validWhen } from '../../src/projects/stages';
+import { useAutosave } from './autosave';
+import DateInput from './DateInput';
+import InviteBox from './Invite';
+import { refreshInvites } from './invites';
 
 /**
  * Making or changing an event straight in the calendar: title, day and time (or the whole day),
- * place, the project it is about, notes. Saved, it goes to Google Calendar like the projects' ones.
+ * place, the project it is about, notes. Saved by itself (a new one once it has a title and a day), it
+ * goes to Google Calendar like the projects' ones; guests are emailed only by "Enviar convite".
  */
 export default function EventPanel({ event, day, onClose }: {
   /** The event to change; null to make one */
@@ -29,13 +34,18 @@ export default function EventPanel({ event, day, onClose }: {
   const [projectId, setProjectId] = useState(event?.project_id ?? '');
   const [convidados, setConvidados] = useState(event?.convidados ?? '');
   const linkedProject = projects.find((p) => p.id === projectId);
-  const [state, setState] = useState<'idle' | 'saving' | 'error'>('idle');
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  // The event once made (a new one is made by the first save)
+  const [savedId, setSavedId] = useState(event?.id ?? null);
+  const gone = useRef(false);
   const [tried, setTried] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Another day clicked while the panel is open for a new event: it moves there
+  // Another day clicked while the panel is open for a new event (not made yet): it moves there
+  const made = !!savedId;
   useEffect(() => {
-    if (!event && day) setQuando((q) => `${day}${q.includes('T') ? q.slice(q.indexOf('T')) : 'T/'}`);
+    if (!event && !made && day) setQuando((q) => `${day}${q.includes('T') ? q.slice(q.indexOf('T')) : 'T/'}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a click on another day
   }, [day, event]);
 
   useEffect(() => {
@@ -48,29 +58,57 @@ export default function EventPanel({ event, day, onClose }: {
   const value = allDay ? date : quando;
   const ready = titulo.trim() !== '' && validWhen(value);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setTried(true);
-    if (!ready) return;
+  const data = { titulo: titulo.trim(), quando: value, local, notas, convidados, project_id: projectId || null };
+  const snapshot = JSON.stringify(data);
+  const [base, setBase] = useState(() =>
+    event
+      ? JSON.stringify({
+          titulo: event.titulo,
+          quando: event.quando,
+          local: event.local,
+          notas: event.notas,
+          convidados: event.convidados,
+          project_id: event.project_id,
+        })
+      : '',
+  );
+  const idRef = useRef(savedId);
+
+  const save = async () => {
+    if (gone.current || !ready) return;
+    const sent = snapshot;
     setState('saving');
-    const data = { titulo: titulo.trim(), quando: value, local, notas, convidados, project_id: projectId || null };
     try {
-      const saved = event ? await eventsApi.update(event.id, data) : await eventsApi.create(data);
+      const id = idRef.current;
+      const saved = id ? await eventsApi.update(id, JSON.parse(sent)) : await eventsApi.create(JSON.parse(sent));
+      idRef.current = saved.id;
+      setSavedId(saved.id);
       patchEvent(saved.id, saved);
-      onClose();
+      setBase(sent);
+      setState('saved');
+      void refreshInvites();
     } catch {
       setState('error');
     }
   };
+  const flush = useAutosave(snapshot, ready && snapshot !== base, save);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTried(true);
+    void flush();
+  };
 
   const remove = async () => {
-    if (!event) return;
+    if (!savedId) return;
     setState('saving');
     try {
-      await eventsApi.remove(event.id);
-      patchEvent(event.id, null);
+      gone.current = true;
+      await eventsApi.remove(savedId);
+      patchEvent(savedId, null);
       onClose();
     } catch {
+      gone.current = false;
       setState('error');
     }
   };
@@ -79,7 +117,7 @@ export default function EventPanel({ event, day, onClose }: {
     <form className="event-panel" onSubmit={submit} aria-label={event ? 'Editar evento' : 'Novo evento'}>
       <header className="event-panel-head">
         <span>
-          <h2 className="side-title">{event ? 'Evento' : 'Novo evento'}</h2>
+          <h2 className="side-title">{savedId ? 'Evento' : 'Novo evento'}</h2>
           {event && (
             <span className="small muted">Criado por {maker?.name ?? event.created_by.split('@')[0]}</span>
           )}
@@ -109,7 +147,7 @@ export default function EventPanel({ event, day, onClose }: {
       {allDay ? (
         <label className="field">
           <span>Dia</span>
-          <input type="date" value={date} onChange={(e) => setQuando(e.target.value ? `${e.target.value}T/` : '')} />
+          <DateInput label="Dia" value={date} onChange={(d) => setQuando(d ? `${d}T/` : '')} />
           {tried && !date && <span className="error small">Escolha o dia.</span>}
         </label>
       ) : (
@@ -118,7 +156,7 @@ export default function EventPanel({ event, day, onClose }: {
           value={quando}
           missing={tried && !validWhen(quando)}
           onChange={setQuando}
-          skip={event ? `evento:${event.id}` : ''}
+          skip={savedId ? `evento:${savedId}` : ''}
         />
       )}
 
@@ -147,15 +185,36 @@ export default function EventPanel({ event, day, onClose }: {
         suggest={linkedProject?.email ? { name: callName(linkedProject.cliente), email: linkedProject.email } : undefined}
       />
 
+      {savedId && (
+        <InviteBox
+          owner={savedId}
+          slot="evento"
+          evento
+          guests={parseGuests(convidados)}
+          ready={ready}
+          before={async () => {
+            await flush();
+            return ready;
+          }}
+        />
+      )}
+
       <label className="field">
         <span>Observações</span>
         <textarea rows={3} value={notas} onChange={(e) => setNotas(e.target.value)} maxLength={5000} />
       </label>
 
-      {state === 'error' && <p className="error small">Não foi possível salvar. Tente de novo.</p>}
+      <p className="status-line small" role="status">
+        {state === 'saving' && 'Salvando…'}
+        {state === 'saved' && snapshot === base && 'Salvo'}
+        {state === 'error' && <span className="error">Não foi possível salvar. Tente de novo.</span>}
+        {!savedId && state !== 'error' && (
+          <span className="muted">O evento é criado assim que tiver título e {allDay ? 'dia' : 'dia e horário'}.</span>
+        )}
+      </p>
 
       <div className="event-panel-foot">
-        {event &&
+        {savedId &&
           (confirmDelete ? (
             <span className="event-delete">
               <span className="small">Excluir o evento?</span>
@@ -173,8 +232,8 @@ export default function EventPanel({ event, day, onClose }: {
             </button>
           ))}
         {!confirmDelete && (
-          <button type="submit" className="btn btn-orange btn-compact" disabled={state === 'saving'}>
-            {state === 'saving' ? 'Salvando…' : event ? 'Salvar' : 'Criar evento'}
+          <button type="button" className="btn btn-outline btn-compact" onClick={onClose}>
+            Fechar
           </button>
         )}
       </div>

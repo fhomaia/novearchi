@@ -6,6 +6,10 @@ import {
 } from './api';
 import { useSession } from './session';
 import { FileTile } from './FileTile';
+import { useAutosave } from './autosave';
+import InviteBox from './Invite';
+import { refreshInvites } from './invites';
+import ProposalAnswer from './ProposalAnswer';
 import DateInput from './DateInput';
 import { Icon } from './icons';
 import Notes from './Notes';
@@ -20,12 +24,12 @@ import {
   ProjectPlan,
   SignersEditor,
 } from './ContractSigning';
-import { filledRows, planOf, rowProblems, rowsOf, sentText, startingRows, type Plan, type SignerRow } from './contract';
+import { filledRows, planOf, todayHere, rowProblems, rowsOf, sentText, startingRows, type Plan, type SignerRow } from './contract';
 import { dateLong, maskPhone } from './format';
-import { STAGES, appointmentComplete, daysInStage, daysLabel, sizeLabel, stageTitle } from './projects';
+import { STAGES, appointmentComplete, daysInStage, daysLabel, goesThrough, stageTitle } from './projects';
 import { callName, whatsappLink } from '../../src/briefing/contact';
 import { whatsappInvite } from './status';
-import { isFileRef, splitDateTime, stageOf, type FieldValue, type FileRef, type Stage, type StageField } from '../../src/projects/stages';
+import { isFileRef, parseGuests, splitDateTime, stageOf, type FieldValue, type FileRef, type Stage, type StageField } from '../../src/projects/stages';
 
 type Saving = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -61,8 +65,23 @@ export default function ProjectPanel({ project, onClose, leaving }: {
   };
   const slideDir = slide.project === project.id ? slide.dir : '';
   const currentIndex = STAGES.indexOf(stage);
-  // Another card, or this one moved: back to its current stage
-  useEffect(() => setViewingId(asked ?? project.etapa), [project.id, project.etapa, asked]);
+  // Another card, or this one moved: back to its current stage (moved on by Avançar or the proposal's
+  // answer, it slides in like the arrows)
+  const lastStage = useRef({ project: project.id, etapa: project.etapa });
+  useEffect(() => {
+    const last = lastStage.current;
+    if (last.project === project.id && last.etapa !== project.etapa) {
+      const forward = STAGES.findIndex((s) => s.id === project.etapa) > STAGES.findIndex((s) => s.id === last.etapa);
+      setSlide({ project: project.id, dir: forward ? ' from-right' : ' from-left' });
+    }
+    lastStage.current = { project: project.id, etapa: project.etapa };
+    setViewingId(asked ?? project.etapa);
+  }, [project.id, project.etapa, asked]);
+  // Another stage shown: from its top
+  const panelRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    panelRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [project.id, viewingId]);
   const contactLink = whatsappLink(project.telefone);
 
   useEffect(() => {
@@ -77,6 +96,7 @@ export default function ProjectPanel({ project, onClose, leaving }: {
   const save = async (changes: ProjectChanges) => {
     const saved = await api.updateProject(project.id, changes);
     patchProject(project.id, saved);
+    void refreshInvites();
     return saved;
   };
 
@@ -105,7 +125,7 @@ export default function ProjectPanel({ project, onClose, leaving }: {
   };
 
   return (
-    <aside className={`project-panel${leaving ? ' is-leaving' : ''}`} aria-label={`Projeto ${project.nome}`}>
+    <aside ref={panelRef} className={`project-panel${leaving ? ' is-leaving' : ''}`} aria-label={`Projeto ${project.nome}`}>
       <div className="project-panel-top">
         <div className="stage-nav" role="group" aria-label="Ver outra etapa">
           <button
@@ -364,31 +384,61 @@ function StagePanel({ project, stage, onSave }: {
   };
 
   /** Saves the stage as it is; false when something must be fixed first */
-  const saveNow = async ({ signers = true }: { signers?: boolean } = {}): Promise<boolean> => {
+  const saveNow = async ({
+    signers = true,
+    set,
+    extra,
+    auto = false,
+  }: {
+    signers?: boolean;
+    /** Saved by itself: what can't be saved yet (an appointment half typed, who signs half filled) stays as saved */
+    auto?: boolean;
+    /** Values put in the stage as it is saved (the proposal's answer) */
+    set?: Record<string, FieldValue | ''>;
+    /** Changes beyond the stage saved with it (moving the project) */
+    extra?: ProjectChanges;
+  } = {}): Promise<boolean> => {
     const values: Record<string, FieldValue> = {};
+    const current: Draft = set ? { ...draft, ...set } : draft;
     // A date and time needs both, or neither
-    const incomplete = stage.fields.filter((f) => f.type === 'datetime' && !appointmentComplete(String(draft[f.id] ?? '')));
-    if (incomplete.length) {
-      setMissing(incomplete.map((f) => f.id));
-      return false;
-    }
+    const incomplete = stage.fields.filter((f) => f.type === 'datetime' && !appointmentComplete(String(current[f.id] ?? '')));
+    if (incomplete.length) setMissing(incomplete.map((f) => f.id));
+    if (incomplete.length && !auto) return false;
+    const halfTyped = new Set(incomplete.map((f) => f.id));
+    const saved = project.dados[stage.id] ?? {};
     // Sending by the platform leaves who signs (Assinafy's) as it was saved
-    const keepSigners = !signers && signersField && rowProblems(rows).some((p) => p.name || p.email || p.cpf);
-    if (signers && signersField && rowProblems(rows).some((p) => p.name || p.email || p.cpf)) {
+    const signersWrong = !!signersField && rowProblems(rows).some((p) => p.name || p.email || p.cpf);
+    const keepSigners = (!signers || auto) && signersWrong;
+    if (signers && !auto && signersWrong) {
       setTried(true);
       setStep(0);
       setState('error');
       return false;
     }
+    let wrong = false;
     for (const f of stage.fields) {
       if (f.type === 'file') continue;
-      const v = draft[f.id];
+      // The proposal's answer goes as saved (moving the project back undoes it), unless set by this save
+      if (stage.id === 'proposta' && (f.id === 'resultado' || f.id === 'respondida') && !(set && f.id in set)) {
+        if (saved[f.id] !== undefined) values[f.id] = saved[f.id];
+        continue;
+      }
+      if (halfTyped.has(f.id)) {
+        if (saved[f.id] !== undefined) values[f.id] = saved[f.id];
+        continue;
+      }
+      const v = current[f.id];
       if (v === '' || v === false || v === 'T') continue;
       if (f.type === 'money') {
         const n = parseMoney(String(v));
         if (n === null) {
-          setState('error');
-          return false;
+          if (!auto) {
+            setState('error');
+            return false;
+          }
+          wrong = true;
+          if (typeof saved[f.id] === 'number') values[f.id] = saved[f.id];
+          continue;
         }
         values[f.id] = n;
       } else if (f.type === 'number') values[f.id] = Number(v);
@@ -404,21 +454,31 @@ function StagePanel({ project, stage, onSave }: {
     }
     setState('saving');
     try {
-      await onSave(values, planChanges());
-      setBaseline(JSON.stringify(draft));
+      const planDiff = planChanges();
+      await onSave(values, extra ? { ...planDiff, ...extra } : planDiff);
+      if (set) setDraft(current);
+      setBaseline(JSON.stringify(current));
       setPlanBase(JSON.stringify(plan));
-      setState('saved');
-      return true;
+      setState(wrong ? 'error' : 'saved');
+      return !wrong && !halfTyped.size;
     } catch {
       setState('error');
       return false;
     }
   };
 
-  const submit = async (e: FormEvent) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
-    await saveNow();
+    void flush();
   };
+  // Saved by itself a moment after each change, and on the way out
+  const flush = useAutosave(JSON.stringify([draft, plan]), changed, () => saveNow({ auto: true }));
+
+  // On the project's current stage, the next one it goes through (Proposta moves on by its answer instead)
+  const next =
+    stage.id === project.etapa && stage.id !== 'proposta'
+      ? STAGES.slice(STAGES.indexOf(stage) + 1).find((s) => goesThrough(project, s))
+      : undefined;
 
   const steps = stage.steps;
   // Which side the step's content slides in from: the right when going forward, the left back.
@@ -549,7 +609,6 @@ function StagePanel({ project, stage, onSave }: {
                 if (f.send) setComposing({ file, send: f.send });
               }}
               noSend={contract}
-              tile={contract}
             />
           ) : (
             f.type === 'datetime' ? (
@@ -573,6 +632,22 @@ function StagePanel({ project, stage, onSave }: {
                     suggest={project.email ? { name: callName(project.cliente), email: project.email } : undefined}
                   />
                 ))}
+              {f.agenda &&
+                stage.fields
+                  .filter((g) => g.type === 'guests' && g.guestsOf === f.id)
+                  .map((g) => (
+                    <InviteBox
+                      key={`invite-${g.id}`}
+                      owner={project.id}
+                      slot={`${stage.id}.${f.id}`}
+                      guests={parseGuests(draft[g.id])}
+                      ready={!!draft[f.id] && appointmentComplete(String(draft[f.id]))}
+                      before={async () => {
+                        await flush();
+                        return saveNow();
+                      }}
+                    />
+                  ))}
               </div>
             ) : (
               <FieldInput key={f.id} field={f} value={draft[f.id]} onChange={(v) => set(f, v)} />
@@ -609,6 +684,19 @@ function StagePanel({ project, stage, onSave }: {
           }
         />
       )}
+      {stage.id === 'proposta' && step === (stage.steps?.length ?? 1) - 1 && (
+        <ProposalAnswer
+          answer={String(draft.resultado ?? '')}
+          answeredOn={String(draft.respondida ?? '')}
+          onAnswer={async (answer, to) => {
+            await flush();
+            return saveNow({
+              set: { resultado: answer, respondida: answer ? todayHere() : '' },
+              extra: { etapa: to },
+            });
+          }}
+        />
+      )}
       {contract && step === 0 && <EarlierContracts project={project} />}
       {contract && step === 2 && (
         <ProjectPlan
@@ -625,13 +713,27 @@ function StagePanel({ project, stage, onSave }: {
       <div className="notes-foot">
         <span className="status-line" role="status">
           {state === 'saving' && 'Salvando…'}
-          {state === 'saved' && !changed && 'Etapa salva.'}
-          {state === 'idle' && changed && <span className="unsaved">Alterações não salvas: clique em Salvar{stage.fields.some((f) => f.agenda) ? ' para gravar e atualizar a agenda' : ''}.</span>}
-          {state === 'error' && <span className="error">Confira os valores e tente de novo.</span>}
+          {state === 'saved' && !changed && (
+            <>
+              <Icon name="check" size={14} /> Salvo
+            </>
+          )}
+          {state === 'error' && <span className="error">Não foi possível salvar tudo: confira os valores.</span>}
         </span>
-        <button type="submit" className="btn btn-orange btn-compact" disabled={!changed || state === 'saving'}>
-          Salvar
-        </button>
+        {next && (
+          <button
+            type="button"
+            className="btn btn-blue btn-compact"
+            disabled={state === 'saving'}
+            onClick={async () => {
+              await flush();
+              await saveNow({ extra: { etapa: next.id } });
+            }}
+          >
+            Avançar para {next.title}
+            <Icon name="arrow" size={16} />
+          </button>
+        )}
       </div>
     </form>
   );
@@ -716,23 +818,33 @@ function ProjectForm({ project, onSave }: { project: Project; onSave: (c: Projec
     obra: p.obra,
   });
   const [form, setForm] = useState(() => pick(project));
+  // What was last saved (the server may tidy it: compared with what was sent, not with what came back)
+  const [base, setBase] = useState(() => JSON.stringify(pick(project)));
   const [state, setState] = useState<Saving>('idle');
-  const changed = JSON.stringify(form) !== JSON.stringify(pick(project));
+  const changed = JSON.stringify(form) !== base;
 
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
     setState('idle');
   };
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const save = async () => {
+    const sent = form;
+    // A project needs a name: nothing is saved while it is empty
+    if (!sent.nome.trim()) return;
     setState('saving');
     try {
-      await onSave(form);
+      await onSave(sent);
+      setBase(JSON.stringify(sent));
       setState('saved');
     } catch {
       setState('error');
     }
+  };
+  const flush = useAutosave(JSON.stringify(form), changed, save);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void flush();
   };
 
   return (
@@ -779,12 +891,10 @@ function ProjectForm({ project, onSave }: { project: Project; onSave: (c: Projec
       <div className="notes-foot">
         <span className="status-line" role="status">
           {state === 'saving' && 'Salvando…'}
-          {state === 'saved' && !changed && 'Dados salvos.'}
-          {state === 'error' && <span className="error">Confira o e-mail e tente de novo.</span>}
+          {state === 'saved' && !changed && 'Salvo'}
+          {!form.nome.trim() && <span className="error">Dê um nome ao projeto.</span>}
+          {state === 'error' && <span className="error">Não foi possível salvar: confira o e-mail.</span>}
         </span>
-        <button type="submit" className="btn btn-orange btn-compact" disabled={!changed || state === 'saving'}>
-          Salvar
-        </button>
       </div>
     </form>
   );
@@ -792,8 +902,8 @@ function ProjectForm({ project, onSave }: { project: Project; onSave: (c: Projec
 
 const MAX_FILE_MB = 25;
 
-/** A file field: shows the attached file, and uploads or removes it right away (no Salvar needed) */
-function FileField({ project, stage, field, sentNote, onCompose, noSend, tile }: {
+/** A file field: the attached file as a desktop icon (⋮ to replace or remove it), uploaded or removed right away */
+function FileField({ project, stage, field, sentNote, onCompose, noSend }: {
   project: Project;
   stage: Stage;
   field: StageField;
@@ -803,8 +913,6 @@ function FileField({ project, stage, field, sentNote, onCompose, noSend, tile }:
   onCompose: (file: FileRef) => void;
   /** The send buttons show elsewhere (the contract's, after who signs) */
   noSend?: boolean;
-  /** Shown like a desktop icon, name below, with a ⋮ menu to replace or remove it */
-  tile?: boolean;
 }) {
   const { patchProject } = useSession();
   const value = project.dados[stage.id]?.[field.id];
@@ -820,12 +928,17 @@ function FileField({ project, stage, field, sentNote, onCompose, noSend, tile }:
     const outside = (e: MouseEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
     };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    // Esc closes only this (caught first, so the panel around stays open)
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setMenuOpen(false);
+    };
     document.addEventListener('mousedown', outside);
-    document.addEventListener('keydown', esc);
+    document.addEventListener('keydown', esc, true);
     return () => {
       document.removeEventListener('mousedown', outside);
-      document.removeEventListener('keydown', esc);
+      document.removeEventListener('keydown', esc, true);
     };
   }, [menuOpen]);
   // A file is being dragged over the field
@@ -896,7 +1009,7 @@ function FileField({ project, stage, field, sentNote, onCompose, noSend, tile }:
   return (
     <div className="file-field">
       <span className="file-field-label">{field.label}</span>
-      {file && tile ? (
+      {file ? (
         <div className={`file-tile-area${over ? ' is-over' : ''}`} {...dropTarget}>
           <FileTile
             file={file}
@@ -956,41 +1069,6 @@ function FileField({ project, stage, field, sentNote, onCompose, noSend, tile }:
               <button type="button" className="btn btn-danger btn-compact" disabled={!!busy} onClick={remove}>
                 {busy === 'removing' ? 'Removendo…' : 'Remover'}
               </button>
-            </div>
-          )}
-        </div>
-      ) : file ? (
-        <div className={`file-card${over ? ' is-over' : ''}`} {...dropTarget}>
-          <a href={projectFileUrl(project.id, file.id)} target="_blank" rel="noreferrer" className="file-card-name">
-            <Icon name="file" size={18} />
-            <span>
-              {file.name}
-              <span className="muted small">
-                {sizeLabel(file.size)} · anexado em {dateLong(file.at)}
-              </span>
-            </span>
-          </a>
-          {confirmRemove ? (
-            <div className="file-card-actions">
-              <span className="small">Remover o arquivo?</span>
-              <button type="button" className="btn btn-outline btn-compact" onClick={() => setConfirmRemove(false)}>
-                Não
-              </button>
-              <button type="button" className="btn btn-danger btn-compact" disabled={!!busy} onClick={remove}>
-                {busy === 'removing' ? 'Removendo…' : 'Remover'}
-              </button>
-            </div>
-          ) : (
-            <div className="file-card-actions">
-              <label className={`btn btn-outline btn-compact file-pick${busy ? ' is-busy' : ''}`}>
-                {input}
-                {busy === 'sending' ? 'Enviando…' : 'Trocar'}
-              </label>
-              <button type="button" className="link-danger" disabled={!!busy} onClick={() => setConfirmRemove(true)}>
-                <Icon name="trash" size={14} />
-                Remover
-              </button>
-              <span className="muted small file-hint">ou solte outro arquivo neste quadro para trocar</span>
             </div>
           )}
         </div>
