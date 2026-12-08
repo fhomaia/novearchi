@@ -1,7 +1,7 @@
 // Emails go out through Resend, from MAIL_FROM (briefing@9arquitetura.com.br)
 
 export interface Mail {
-  to: string;
+  to: string | string[];
   replyTo?: string;
   subject: string;
   text: string;
@@ -20,7 +20,7 @@ export async function sendMail(env: Env, mail: Mail): Promise<void> {
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       from: env.MAIL_FROM,
-      to: [mail.to],
+      to: Array.isArray(mail.to) ? mail.to : [mail.to],
       ...(mail.replyTo ? { reply_to: mail.replyTo } : {}),
       subject: mail.subject,
       text: mail.text,

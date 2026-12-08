@@ -2,7 +2,7 @@
 // Shared by the admin area (board, cards, forms) and the Worker (validation). The fields are
 // stored as JSON, so adding, renaming or removing one here needs no database migration.
 
-export type FieldType = 'money' | 'date' | 'datetime' | 'number' | 'check' | 'text' | 'select' | 'file' | 'guests';
+export type FieldType = 'money' | 'date' | 'datetime' | 'number' | 'check' | 'text' | 'select' | 'file' | 'guests' | 'signers';
 
 export interface StageField {
   id: string;
@@ -15,6 +15,8 @@ export interface StageField {
    * messages ("a proposta"), and the date field that records when it went out
    */
   send?: { what: string; title: string; dateField: string };
+  /** A 'file' field that can go out for e-signature (Assinafy); the signed copy lands in `signedFile` */
+  sign?: { signedFile: string; dateField: string };
   /**
    * A 'date' or 'datetime' field that is an appointment: it shows in the calendar (and goes to
    * Google Calendar) with this title, followed by the project's name
@@ -22,7 +24,14 @@ export interface StageField {
   agenda?: { title: string; kind: AgendaKind };
   /** A 'guests' field: the appointment field whose Google event they are invited to */
   guestsOf?: string;
+  /** Kept by the system, never shown as a field to fill (e.g. how the contract went out) */
+  hidden?: boolean;
+  /** Shown (and kept) only while another field of the stage has one of these values */
+  showWhen?: { field: string; values: readonly string[] };
 }
+
+/** Shown when the contract went out by the platform (email or WhatsApp), not by Assinafy */
+const MANUAL = { field: 'envio', values: ['email', 'whatsapp'] } as const;
 
 /** The guests field of an appointment: emails, comma-separated, invited to its Google event */
 const guests = (of: string): StageField => ({ id: `${of}_convidados`, label: 'Convidados', type: 'guests', guestsOf: of });
@@ -53,8 +62,11 @@ export interface Stage {
   /** Only for projects that need it */
   optional?: OptionalFlag;
   fields: readonly StageField[];
-  /** Steps inside the stage's panel, each with its fields (by id), in order */
-  steps?: readonly { title: string; fields: readonly string[] }[];
+  /**
+   * Steps inside the stage's panel, each with its fields (by id), in order. A step is done once its
+   * `doneWhen` field is filled; the panel opens on the first step not done
+   */
+  steps?: readonly { title: string; fields: readonly string[]; doneWhen: string }[];
 }
 
 const delivery = (stage: string): StageField[] => [
@@ -68,8 +80,8 @@ export const STAGES: readonly Stage[] = [
     title: 'Proposta',
     // First the presentation meeting is booked; then the proposal itself (the meeting only shown)
     steps: [
-      { title: 'Agendamento', fields: ['reuniao', 'reuniao_convidados'] },
-      { title: 'Proposta', fields: ['valor', 'enviada', 'validade', 'arquivo'] },
+      { title: 'Agendamento', fields: ['reuniao', 'reuniao_convidados'], doneWhen: 'reuniao' },
+      { title: 'Proposta', fields: ['valor', 'enviada', 'validade', 'arquivo'], doneWhen: 'enviada' },
     ],
     fields: [
       {
@@ -93,9 +105,41 @@ export const STAGES: readonly Stage[] = [
   {
     id: 'contrato',
     title: 'Contrato',
+    // First the contract goes out (file, who signs, how); then the signatures; then what was agreed
+    // (value, deadlines, optional stages), which may be filled while the signatures are pending
+    steps: [
+      { title: 'Envio', fields: ['arquivo', 'assinantes'], doneWhen: 'enviado' },
+      { title: 'Assinaturas', fields: ['enviado', 'assinado', 'assinado_arquivo'], doneWhen: 'assinado' },
+      { title: 'Acordo', fields: ['valor', 'pagamento', 'parcelas'], doneWhen: 'valor' },
+    ],
     fields: [
+      {
+        id: 'arquivo',
+        label: 'Arquivo do contrato',
+        type: 'file',
+        send: { what: 'o contrato', title: 'Contrato', dateField: 'enviado' },
+        sign: { signedFile: 'assinado_arquivo', dateField: 'assinado' },
+      },
+      { id: 'assinantes', label: 'Quem assina', type: 'signers' },
+      // How it went out: assinafy, email or whatsapp
+      { id: 'envio', label: 'Enviado por', type: 'select', options: ['assinafy', 'email', 'whatsapp'], hidden: true },
+      // Filled by hand only when it went out by the platform; with Assinafy, Assinafy fills them
+      { id: 'enviado', label: 'Enviado em', type: 'date', showWhen: MANUAL },
+      { id: 'assinado', label: 'Assinado em', type: 'date', showWhen: MANUAL },
+      { id: 'assinado_arquivo', label: 'Contrato assinado', type: 'file', showWhen: MANUAL },
       { id: 'valor', label: 'Valor fechado', type: 'money' },
-      { id: 'assinado', label: 'Assinado em', type: 'date' },
+      {
+        id: 'pagamento',
+        label: 'Forma de pagamento',
+        type: 'select',
+        options: ['À vista', 'Parcelado', 'Entrada + parcelas', 'Por etapa do projeto'],
+      },
+      {
+        id: 'parcelas',
+        label: 'Nº de parcelas',
+        type: 'number',
+        showWhen: { field: 'pagamento', values: ['Parcelado', 'Entrada + parcelas'] },
+      },
     ],
   },
   {
@@ -126,8 +170,8 @@ export const STAGES: readonly Stage[] = [
     title: 'Acompanhamento de obra',
     optional: 'obra',
     fields: [
-      { id: 'inicio', label: 'Início', type: 'date' },
-      { id: 'termino', label: 'Previsão de término', type: 'date' },
+      { id: 'inicio', label: 'Início', type: 'date', agenda: { title: 'Início da obra', kind: 'entrega' } },
+      { id: 'termino', label: 'Previsão de término', type: 'date', agenda: { title: 'Término previsto da obra', kind: 'entrega' } },
       { id: 'visita', label: 'Próxima visita', type: 'datetime', agenda: { title: 'Visita de obra', kind: 'visita' } },
       guests('visita'),
     ],
@@ -189,6 +233,10 @@ function cleanValue(field: StageField, value: unknown): FieldValue | undefined {
     case 'guests': {
       const list = parseGuests(value);
       return list.length ? list.join(',') : undefined;
+    }
+    case 'signers': {
+      const list = parseSigners(value);
+      return list.length ? JSON.stringify(list) : undefined;
     }
     case 'file':
       return isFileRef(value)
@@ -267,19 +315,87 @@ export function splitDateTime(value: string): { date: string; time: string; end:
   return { date, time, end };
 }
 
-/** Every appointment in a project's filled fields */
-export function appointmentsOf(project: { id: string; nome: string; dados: StageData }): Appointment[] {
+/**
+ * Every appointment in a project's filled fields; an optional stage the project doesn't take (its
+ * flag off) has none, even with dates left in it
+ */
+export function appointmentsOf(project: {
+  id: string;
+  nome: string;
+  dados: StageData;
+  aprovacao?: boolean | number;
+  obra?: boolean | number;
+}): Appointment[] {
   return STAGES.flatMap((stage) =>
-    stage.fields.flatMap((field) => {
-      const value = project.dados[stage.id]?.[field.id];
-      if (!field.agenda || typeof value !== 'string' || !value) return [];
-      const { date, time, end } = splitDateTime(value);
-      const invited = parseGuests(project.dados[stage.id]?.[`${field.id}_convidados`]);
-      return [{
-        projectId: project.id, project: project.nome, stage: stage.id, field: field.id,
-        title: field.agenda.title, kind: field.agenda.kind, date, ...(time ? { time } : {}), ...(end ? { end } : {}),
-        ...(invited.length ? { guests: invited } : {}),
-      }];
-    }),
+    stage.optional && project[stage.optional] !== undefined && !project[stage.optional]
+      ? []
+      : stage.fields.flatMap((field) => {
+          const value = project.dados[stage.id]?.[field.id];
+          if (!field.agenda || typeof value !== 'string' || !value) return [];
+          const { date, time, end } = splitDateTime(value);
+          const invited = parseGuests(project.dados[stage.id]?.[`${field.id}_convidados`]);
+          return [{
+            projectId: project.id, project: project.nome, stage: stage.id, field: field.id,
+            title: field.agenda.title, kind: field.agenda.kind, date, ...(time ? { time } : {}), ...(end ? { end } : {}),
+            ...(invited.length ? { guests: invited } : {}),
+          }];
+        }),
   );
+}
+
+/** A CPF with valid check digits (formatting ignored); the 11 digits, or null */
+export function cleanCpf(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const digits = value.replace(/\D/g, '');
+  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) return null;
+  const check = (len: number) => {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(digits[i]) * (len + 1 - i);
+    const rest = (sum * 10) % 11;
+    return rest === 10 ? 0 : rest;
+  };
+  return check(9) === Number(digits[9]) && check(10) === Number(digits[10]) ? digits : null;
+}
+
+/** 123.456.789-09 */
+export const formatCpf = (digits: string) => digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+
+/** People signing a contract: at least one; the free plan of Assinafy takes up to three */
+export const MIN_SIGNERS = 1;
+export const MAX_SIGNERS = 3;
+
+/** Someone who signs the contract; `signed` is the day they signed, when marked by hand */
+export interface ContractSigner {
+  name: string;
+  email: string;
+  /** 11 digits, or empty: only Assinafy needs it */
+  cpf: string;
+  /** YYYY-MM-DD, or empty while they haven't */
+  signed: string;
+}
+
+/** The people of a 'signers' field (stored as JSON text): the valid ones, at most MAX_SIGNERS */
+export function parseSigners(value: unknown): ContractSigner[] {
+  let list: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      list = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const out: ContractSigner[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const v = item as Record<string, unknown>;
+    const name = typeof v.name === 'string' ? v.name.trim().slice(0, MAX_TEXT) : '';
+    const email = typeof v.email === 'string' ? v.email.trim().toLowerCase() : '';
+    if (!name || !EMAIL_RE.test(email) || email.length > 200) continue;
+    if (out.some((s) => s.email === email)) continue;
+    const signed = typeof v.signed === 'string' && DATE_RE.test(v.signed) ? v.signed : '';
+    out.push({ name, email, cpf: cleanCpf(v.cpf) ?? '', signed });
+    if (out.length === MAX_SIGNERS) break;
+  }
+  return out;
 }

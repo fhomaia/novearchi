@@ -16,6 +16,9 @@ interface Drop {
   index: number;
 }
 
+/** How long a closed card takes to slide out (matches the CSS) */
+const PANEL_OUT_MS = 200;
+
 export default function Projects() {
   const { projects, patchProject, newProject } = useSession();
   const [params, setParams] = useSearchParams();
@@ -26,6 +29,21 @@ export default function Projects() {
   // The open card lives in the URL (?projeto=<id>), so the back button closes it
   const openId = params.get('projeto');
   const open = projects.find((p) => p.id === openId) ?? null;
+  // A closed card stays a moment, sliding out, before it goes
+  const [closing, setClosing] = useState<Project | null>(null);
+  const lastOpen = useRef<Project | null>(open);
+  useEffect(() => {
+    if (open) {
+      lastOpen.current = open;
+      setClosing(null);
+      return;
+    }
+    if (!lastOpen.current) return;
+    setClosing(lastOpen.current);
+    lastOpen.current = null;
+    const timer = setTimeout(() => setClosing(null), PANEL_OUT_MS);
+    return () => clearTimeout(timer);
+  }, [open]);
 
   const setParam = useCallback(
     (key: string, value: string | null, replace = true) => {
@@ -110,7 +128,7 @@ export default function Projects() {
       </div>
       {problem && <p className="error">{problem}</p>}
 
-      <div className={`projects-body${open ? ' has-panel' : ''}`}>
+      <div className={`projects-body${open ? ' has-panel' : ''}${closing && !open ? ' is-closing' : ''}`}>
         {projects.length === 0 ? (
           <section className="panel projects-empty">
             <p className="empty">Nenhum projeto ainda. Clique em "Novo projeto" para cadastrar o primeiro.</p>
@@ -120,7 +138,11 @@ export default function Projects() {
         ) : (
           <List projects={shown} openId={openId} onOpen={select} />
         )}
-        {open && <ProjectPanel project={open} onClose={close} />}
+        {open ? (
+          <ProjectPanel project={open} onClose={close} />
+        ) : (
+          closing && <ProjectPanel key={`leaving-${closing.id}`} project={closing} onClose={close} leaving />
+        )}
       </div>
     </div>
   );
@@ -226,7 +248,8 @@ function Card({ project, open, onOpen, dragging, onDragStart, onDragOver }: {
   onDragStart: () => void;
   onDragOver: (after: boolean) => void;
 }) {
-  const status = stageStatus(project);
+  const { signatures } = useSession();
+  const status = stageStatus(project, signatures?.find((s) => s.project_id === project.id));
   const ref = useRef<HTMLButtonElement>(null);
   // An open card (from a link, or after moving it) is scrolled into view
   useEffect(() => {
@@ -302,7 +325,7 @@ function List({ projects, openId, onOpen }: { projects: Project[]; openId: strin
                   </td>
                   <td className="nowrap">{daysLabel(daysInStage(p))}</td>
                   <td>
-                    <span className={`project-status tone-${stageStatus(p).tone}`}>{stageStatus(p).text}</span>
+                    <StatusPill project={p} />
                   </td>
                   <td className="nowrap">{p.telefone || '—'}</td>
                   <td className="muted">{p.endereco || '—'}</td>
@@ -319,4 +342,10 @@ function List({ projects, openId, onOpen }: { projects: Project[]; openId: strin
       </div>
     </section>
   );
+}
+
+function StatusPill({ project }: { project: Project }) {
+  const { signatures } = useSession();
+  const status = stageStatus(project, signatures?.find((s) => s.project_id === project.id));
+  return <span className={`project-status tone-${status.tone}`}>{status.text}</span>;
 }

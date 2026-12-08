@@ -1,5 +1,5 @@
 import { STAGES, isFileRef, splitDateTime, stageOf, type FieldValue, type Stage, type StageField } from '../../src/projects/stages';
-import type { Project } from './api';
+import type { Project, Signature } from './api';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -28,7 +28,7 @@ export function stageSummary(project: Project, limit = 2): { label: string; text
   const stage = stageOf(project.etapa);
   const values = project.dados[project.etapa] ?? {};
   return (stage?.fields ?? [])
-    .filter((f) => values[f.id] !== undefined && f.type !== 'guests')
+    .filter((f) => values[f.id] !== undefined && f.type !== 'guests' && f.type !== 'signers' && !f.hidden)
     .slice(0, limit)
     .map((f) => ({ label: f.label, text: fieldText(f, values[f.id]) }));
 }
@@ -77,7 +77,8 @@ export interface StageStatus {
 const todayHere = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 
-export function stageStatus(project: Project): StageStatus {
+/** Where a project stands inside its stage; `signature`, its contract out for e-signature, if any */
+export function stageStatus(project: Project, signature?: Signature): StageStatus {
   const d = project.dados[project.etapa] ?? {};
   const str = (id: string) => (typeof d[id] === 'string' ? (d[id] as string) : '');
   const today = todayHere();
@@ -94,10 +95,20 @@ export function stageStatus(project: Project): StageStatus {
       if (!str('reuniao')) return { text: 'Agendar reunião', tone: 'todo' };
       return booked('reuniao', 'Reunião') ?? { text: 'Enviar proposta', tone: 'todo' };
     }
-    case 'contrato':
-      return str('assinado')
-        ? { text: `Contrato assinado em ${dayMonth(str('assinado'))}`, tone: 'done' }
-        : { text: 'Aguardando assinatura', tone: 'todo' };
+    case 'contrato': {
+      if (str('assinado')) return { text: `Contrato assinado em ${dayMonth(str('assinado'))}`, tone: 'done' };
+      // Sent by the platform: waiting for the signed copy to come back
+      if (str('enviado') && str('envio') !== 'assinafy') {
+        return { text: 'Aguardando contrato assinado', tone: 'info' };
+      }
+      if (str('envio') === 'assinafy' && signature?.status === 'pending') {
+        const done = signature.signers.filter((s) => s.signed_at).length;
+        return { text: `Assinaturas: ${done} de ${signature.signers.length}`, tone: 'info' };
+      }
+      if (signature?.status === 'rejected') return { text: 'Assinatura recusada', tone: 'late' };
+      if (str('enviado')) return { text: `Contrato enviado em ${dayMonth(str('enviado'))}`, tone: 'info' };
+      return { text: 'Enviar contrato', tone: 'todo' };
+    }
     case 'levantamento': {
       if (d.medidas === true && d.fotos === true) return { text: 'Medidas e fotos feitas', tone: 'done' };
       if (!str('visita')) return { text: 'Agendar visita', tone: 'todo' };

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { accessName, api, ApiError, events as eventsApi, LOGOUT_URL, type BriefingItem, type CalendarEvent, type Project } from './api';
+import {
+  accessName, api, ApiError, events as eventsApi, LOGOUT_URL, signatures as signaturesApi, type BriefingItem, type CalendarEvent,
+  type ContractVersion, type Project, type Signature,
+} from './api';
 import NewProject from './NewProject';
 import { SessionContext, type Session } from './session';
 import { Icon } from './icons';
@@ -9,6 +12,10 @@ import { isUnread } from './status';
 import logo from '../../src/assets/logo_9arq_vert_rgb_azul_pos_final_pc-removebg-preview.png';
 
 type Loaded = Pick<Session, 'email' | 'name' | 'briefings' | 'projects' | 'events' | 'team'>;
+type Signing = Pick<Session, 'signatures' | 'signing' | 'versions'>;
+
+/** How often contracts waiting for signatures are asked about */
+const POLL_MS = 20_000;
 
 export default function Layout() {
   const [data, setData] = useState<Loaded | null>(null);
@@ -23,6 +30,11 @@ export default function Layout() {
         // The name Google gave goes to the others' legend, when it changed
         const stored = me.team?.find((t) => t.email === me.email)?.name;
         if (mine && mine !== stored) api.saveName(mine).catch(() => {});
+        // Contracts out for signature come after: asking Assinafy may take a moment
+        signaturesApi.list().then(
+          (r) => setSigning({ signatures: r.signatures, signing: r.configured, versions: r.versions ?? [] }),
+          () => setSigning({ signatures: [], signing: false, versions: [] }),
+        );
       })
       .catch((e) => {
         if (e instanceof ApiError && e.status === 401) window.location.assign('/login');
@@ -54,6 +66,56 @@ export default function Layout() {
     });
   }, []);
 
+  const [signing, setSigning] = useState<Signing>({ signatures: null, signing: false, versions: [] });
+  const setVersions = useCallback((projectId: string, versions: ContractVersion[]) => {
+    setSigning((s) => ({ ...s, versions: [...versions, ...s.versions.filter((v) => v.project_id !== projectId)] }));
+  }, []);
+  const patchSignature = useCallback((signature: Signature) => {
+    setSigning((s) => ({
+      ...s,
+      signatures: [...(s.signatures ?? []).filter((x) => x.project_id !== signature.project_id), signature],
+    }));
+  }, []);
+
+  // While a contract waits for signatures, asks every little while what changed (Assinafy tells the
+  // server as soon as someone signs), so the bell, the card and the stage update by themselves.
+  // Only with the tab in view; coming back to it asks at once.
+  const waiting = !!signing.signatures?.some((s) => s.status === 'pending');
+  const known = useRef(signing.signatures);
+  known.current = signing.signatures;
+  useEffect(() => {
+    if (!waiting) return;
+    let stale = false;
+    const poll = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const r = await signaturesApi.list();
+        if (stale) return;
+        const changed = r.signatures.filter((s) => {
+          const before = known.current?.find((k) => k.project_id === s.project_id);
+          return !before || before.updated_at !== s.updated_at;
+        });
+        if (!changed.length) return;
+        // The signed date and copy live in the project: fetched first, then all shown together
+        // (once nothing is pending this effect ends, so nothing may come after)
+        const fresh = await Promise.all(changed.map((s) => api.project(s.project_id).catch(() => null)));
+        if (stale) return;
+        for (const project of fresh) if (project) patchProject(project.id, project);
+        setSigning((st) => ({ ...st, signatures: r.signatures, versions: r.versions ?? st.versions }));
+      } catch {
+        // next time
+      }
+    };
+    const timer = setInterval(poll, POLL_MS);
+    const onVisible = () => document.visibilityState === 'visible' && poll();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stale = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [waiting, patchProject]);
+
   const patchEvent = useCallback((id: string, event: CalendarEvent | null) => {
     setData((d) => {
       if (!d) return d;
@@ -66,8 +128,11 @@ export default function Layout() {
   const newProject = useCallback(() => setCreatingProject(true), []);
 
   const session = useMemo(
-    () => data && { ...data, patchBriefing, refresh, patchProject, newProject, patchEvent },
-    [data, patchBriefing, refresh, patchProject, newProject, patchEvent],
+    () =>
+      data && {
+        ...data, ...signing, patchBriefing, refresh, patchProject, newProject, patchEvent, patchSignature, setVersions,
+      },
+    [data, signing, patchBriefing, refresh, patchProject, newProject, patchEvent, patchSignature, setVersions],
   );
 
   if (error) {
@@ -131,7 +196,7 @@ function Sidebar({ session }: { session: Session }) {
             <div className="user-name">{session.name}</div>
             <div className="user-email">{session.email}</div>
           </div>
-          <Notifications fresh={fresh} />
+          <Notifications fresh={fresh} signatures={session.signatures ?? []} projects={session.projects} />
         </div>
 
         <button type="button" className="btn btn-orange new-project" onClick={session.newProject}>
@@ -187,7 +252,26 @@ function Sidebar({ session }: { session: Session }) {
   );
 }
 
-function Notifications({ fresh }: { fresh: BriefingItem[] }) {
+/** What a contract's news says in the bell: everyone signed, someone signed, someone refused… */
+function signatureNews(s: Signature): string {
+  const done = s.signers.filter((x) => x.signed_at).length;
+  if (s.status === 'signed') return 'Contrato assinado por todos';
+  if (s.status === 'rejected') return 'Assinatura do contrato recusada';
+  if (s.status === 'expired') return 'Prazo de assinatura do contrato venceu';
+  if (s.status === 'cancelled') return 'Assinatura do contrato cancelada';
+  const last = [...s.signers].filter((x) => x.signed_at).sort((a, b) => b.signed_at!.localeCompare(a.signed_at!))[0];
+  return `${last?.name.split(' ')[0] ?? 'Alguém'} assinou o contrato · ${done} de ${s.signers.length}`;
+}
+
+function Notifications({ fresh, signatures, projects }: {
+  fresh: BriefingItem[];
+  signatures: Signature[];
+  projects: Project[];
+}) {
+  const news = signatures
+    .filter((s) => s.unseen && projects.some((p) => p.id === s.project_id))
+    .sort((a, b) => (b.event_at ?? '').localeCompare(a.event_at ?? ''));
+  const count = fresh.length + news.length;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -204,7 +288,7 @@ function Notifications({ fresh }: { fresh: BriefingItem[] }) {
     };
   }, [open]);
 
-  const label = fresh.length === 1 ? '1 briefing respondido' : `${fresh.length} briefings respondidos`;
+  const label = count === 1 ? '1 novidade' : `${count} novidades`;
   return (
     <div className="notif" ref={ref}>
       <button
@@ -215,11 +299,28 @@ function Notifications({ fresh }: { fresh: BriefingItem[] }) {
         onClick={() => setOpen((o) => !o)}
       >
         <Icon name="bell" size={19} />
-        {fresh.length > 0 && <span className="bell-badge">{fresh.length > 9 ? '9+' : fresh.length}</span>}
+        {count > 0 && <span className="bell-badge">{count > 9 ? '9+' : count}</span>}
       </button>
       {open && (
         <div className="notif-panel" role="dialog" aria-label="Notificações">
-          <p className="notif-title">{fresh.length ? label : 'Nenhuma novidade'}</p>
+          <p className="notif-title">{count ? label : 'Nenhuma novidade'}</p>
+          {news.map((s) => (
+            <Link
+              key={s.id}
+              to={`/projetos?projeto=${s.project_id}&etapa=contrato`}
+              className="notif-item"
+              onClick={() => setOpen(false)}
+            >
+              <span className="dot" aria-hidden="true" />
+              <span className="grow">
+                <strong>{projects.find((p) => p.id === s.project_id)?.nome}</strong>
+                <span className="muted">
+                  {signatureNews(s)}
+                  {s.event_at ? ` · ${timeAgo(s.event_at)}` : ''}
+                </span>
+              </span>
+            </Link>
+          ))}
           {fresh.slice(0, 6).map((b) => (
             <Link key={b.id} to={`/briefings/${b.id}`} className="notif-item" onClick={() => setOpen(false)}>
               <span className="dot" aria-hidden="true" />
