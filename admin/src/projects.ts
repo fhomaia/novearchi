@@ -66,3 +66,71 @@ export const appointmentComplete = (value: string) => {
   const { date, time, end } = splitDateTime(value);
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{2}:\d{2}$/.test(time) && /^\d{2}:\d{2}$/.test(end) && end > time;
 };
+
+/** How the project stands inside its stage, for the board's cards: what is next, or what happened */
+export interface StageStatus {
+  text: string;
+  /** todo: something to do; late: past due; info: something set ahead; done: the stage's goal reached */
+  tone: 'todo' | 'late' | 'info' | 'done';
+}
+
+const todayHere = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+
+export function stageStatus(project: Project): StageStatus {
+  const d = project.dados[project.etapa] ?? {};
+  const str = (id: string) => (typeof d[id] === 'string' ? (d[id] as string) : '');
+  const today = todayHere();
+  /** A booked appointment: ahead, or already gone by */
+  const booked = (id: string, what: string): StageStatus | null => {
+    const { date, time } = splitDateTime(str(id));
+    if (!date) return null;
+    return date >= today ? { text: `${what} ${dayMonth(date)}${time ? ` às ${time}` : ''}`, tone: 'info' } : null;
+  };
+
+  switch (project.etapa) {
+    case 'proposta': {
+      if (str('enviada')) return { text: `Proposta enviada em ${dayMonth(str('enviada'))}`, tone: 'done' };
+      if (!str('reuniao')) return { text: 'Agendar reunião', tone: 'todo' };
+      return booked('reuniao', 'Reunião') ?? { text: 'Enviar proposta', tone: 'todo' };
+    }
+    case 'contrato':
+      return str('assinado')
+        ? { text: `Contrato assinado em ${dayMonth(str('assinado'))}`, tone: 'done' }
+        : { text: 'Aguardando assinatura', tone: 'todo' };
+    case 'levantamento': {
+      if (d.medidas === true && d.fotos === true) return { text: 'Medidas e fotos feitas', tone: 'done' };
+      if (!str('visita')) return { text: 'Agendar visita', tone: 'todo' };
+      return booked('visita', 'Visita') ?? { text: 'Registrar medidas e fotos', tone: 'todo' };
+    }
+    case 'preliminar':
+    case 'anteprojeto':
+    case 'executivo': {
+      const entrega = str('entrega');
+      if (!entrega) return { text: 'Definir entrega', tone: 'todo' };
+      return entrega < today
+        ? { text: `Entrega atrasada (${dayMonth(entrega)})`, tone: 'late' }
+        : { text: `Entrega ${dayMonth(entrega)}`, tone: 'info' };
+    }
+    case 'prefeitura': {
+      const situacao = str('situacao');
+      if (situacao === 'Aprovado') return { text: 'Aprovado', tone: 'done' };
+      if (situacao === 'Exigência') return { text: 'Responder exigência', tone: 'late' };
+      if (str('protocolado')) return { text: `Em análise desde ${dayMonth(str('protocolado'))}`, tone: 'info' };
+      return { text: 'Protocolar', tone: 'todo' };
+    }
+    case 'obra': {
+      const visit = booked('visita', 'Visita');
+      if (visit) return visit;
+      if (str('termino')) return { text: `Término previsto ${dayMonth(str('termino'))}`, tone: 'info' };
+      if (str('inicio')) return { text: `Obra iniciada em ${dayMonth(str('inicio'))}`, tone: 'info' };
+      return { text: 'Definir início', tone: 'todo' };
+    }
+    case 'conclusao':
+      return str('concluido')
+        ? { text: `Concluído em ${dayMonth(str('concluido'))}`, tone: 'done' }
+        : { text: 'Concluir', tone: 'todo' };
+    default:
+      return { text: stageTitle(project.etapa), tone: 'info' };
+  }
+}

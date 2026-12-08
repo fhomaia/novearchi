@@ -12,7 +12,7 @@ import { dateLong, maskPhone } from './format';
 import { STAGES, appointmentComplete, daysInStage, daysLabel, sizeLabel, stageTitle } from './projects';
 import { callName, whatsappLink } from '../../src/briefing/contact';
 import { whatsappInvite } from './status';
-import { isFileRef, stageOf, type FieldValue, type FileRef, type Stage, type StageField } from '../../src/projects/stages';
+import { isFileRef, splitDateTime, stageOf, type FieldValue, type FileRef, type Stage, type StageField } from '../../src/projects/stages';
 
 type Saving = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -242,6 +242,12 @@ function StagePanel({ project, stage, onSave }: {
   const [state, setState] = useState<Saving>('idle');
   const [missing, setMissing] = useState<string[]>([]);
   const changed = JSON.stringify(draft) !== baseline;
+  // With steps (Proposta: booking, then the proposal), it opens on the first one not done yet
+  const [step, setStep] = useState(() =>
+    stage.steps && stage.fields.some((f) => f.agenda && stage.steps![0].fields.includes(f.id) && project.dados[stage.id]?.[f.id])
+      ? 1
+      : 0,
+  );
 
   // Values changed elsewhere (e.g. "Enviada em" set by sending the proposal) show up while nothing is being edited
   const stored = JSON.stringify(initial());
@@ -253,6 +259,12 @@ function StagePanel({ project, stage, onSave }: {
   }, [stored]);
 
   const set = (field: StageField, value: FieldValue | '') => {
+    // A new appointment (none saved before) starts with the client invited; they can be taken out
+    const guestsField = stage.fields.find((g) => g.type === 'guests' && g.guestsOf === field.id);
+    const before = String(JSON.parse(baseline)[field.id] ?? '');
+    if (guestsField && project.email && value && !before) {
+      setDraft((d) => (d[guestsField.id] || d[field.id] ? d : { ...d, [guestsField.id]: project.email.toLowerCase() }));
+    }
     setDraft((d) => ({ ...d, [field.id]: value }));
     setMissing((m) => m.filter((id) => id !== field.id));
     setState('idle');
@@ -291,10 +303,59 @@ function StagePanel({ project, stage, onSave }: {
     }
   };
 
+  const steps = stage.steps;
+  const shownFields = steps ? stage.fields.filter((f) => steps[step].fields.includes(f.id)) : stage.fields;
+  // Appointments of the other steps, shown read-only above this one's fields
+  const elsewhere = steps
+    ? stage.fields.filter((f) => f.type === 'datetime' && f.agenda && !steps[step].fields.includes(f.id))
+    : [];
+
   return (
     <form className="stage-panel" onSubmit={submit}>
+      {steps && (
+        <div className="stage-steps" role="tablist" aria-label={`Partes de ${stage.title}`}>
+          {steps.map((s, i) => {
+            const done = s.fields.some((id) => stage.fields.find((f) => f.id === id)?.agenda && draft[id]);
+            return (
+              <button
+                key={s.title}
+                type="button"
+                role="tab"
+                aria-selected={step === i}
+                className={`stage-step${step === i ? ' is-on' : ''}`}
+                onClick={() => setStep(i)}
+              >
+                <span className="stage-step-number">{done ? <Icon name="check" size={12} /> : i + 1}</span>
+                {s.title}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {elsewhere.map((f) => {
+        const where = steps!.findIndex((s) => s.fields.includes(f.id));
+        const text = appointmentText(String(draft[f.id] ?? ''));
+        const invited = String(draft[`${f.id}_convidados`] ?? '').split(',').filter(Boolean).length;
+        return (
+          <div key={f.id} className="appointment-summary">
+            <Icon name="calendar" size={16} />
+            <span>
+              <span className="small muted">{f.label}</span>
+              <strong>{text ?? 'Ainda não agendada'}</strong>
+              {text && invited > 0 && (
+                <span className="small muted">
+                  {invited} {invited === 1 ? 'convidado' : 'convidados'}
+                </span>
+              )}
+            </span>
+            <button type="button" className="link-btn" onClick={() => setStep(where)}>
+              {text ? 'Alterar' : 'Agendar'}
+            </button>
+          </div>
+        );
+      })}
       <div className="stage-fields">
-        {stage.fields.map((f) =>
+        {shownFields.map((f) =>
           // Guests show inside their appointment
           f.type === 'guests' ? null : f.type === 'file' ? (
             <FileField key={f.id} project={project} stage={stage} field={f} />
@@ -341,6 +402,15 @@ function StagePanel({ project, stage, onSave }: {
       </div>
     </form>
   );
+}
+
+/** "Quinta-feira, 10 de dezembro, das 15:30 às 16:30" for an appointment value; null when empty */
+function appointmentText(value: string): string | null {
+  const { date, time, end } = splitDateTime(value);
+  if (!date) return null;
+  const day = new Date(`${date}T12:00`).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const text = `${day}${time && end ? `, das ${time} às ${end}` : time ? `, às ${time}` : ''}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function FieldInput({ field, value, onChange }: {

@@ -697,3 +697,21 @@ button.event { font: inherit; font-size: 12px; border-top: 0; border-right: 0; b
 .event-panel .datetime-inputs { flex-wrap: wrap; }
 .event-panel .datetime-inputs input[type='date'] { flex: 1 1 100%; }
 .event-panel .datetime-inputs input[type='time'] { flex: 1 1 0; }
+
+/* Steps inside a stage (Proposta: booking, then the proposal) */
+.stage-steps { display: flex; gap: 6px; padding: 4px; border-radius: 14px; background: var(--line-soft); margin-bottom: 14px; }
+.stage-step { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 9px 10px; border: 0; border-radius: 10px; background: none; font: inherit; font-size: 14px; color: var(--muted); cursor: pointer; }
+.stage-step.is-on { background: #fff; color: var(--blue); font-weight: 600; box-shadow: 0 1px 4px rgba(36, 33, 34, .08); }
+.stage-step-number { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; background: var(--line); color: var(--ink); }
+.stage-step.is-on .stage-step-number { background: var(--blue); color: #fff; }
+.appointment-summary { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border-radius: 12px; background: var(--orange-soft); border-left: 3px solid var(--orange); }
+.appointment-summary > svg { color: var(--orange); flex: none; }
+.appointment-summary > span { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.appointment-summary strong { font-weight: 600; color: var(--ink); }
+
+/* In-stage status on cards and in the list */
+.project-status { align-self: flex-start; display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; line-height: 1.4; }
+.project-status.tone-todo { background: var(--orange-soft); color: #b5420f; }
+.project-status.tone-late { background: #fde2dc; color: #b42318; }
+.project-status.tone-info { background: #eceefa; color: var(--blue); }
+.project-status.tone-done { background: #e6f2ea; color: #1f7a3f; }

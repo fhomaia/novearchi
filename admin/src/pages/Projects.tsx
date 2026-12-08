@@ -5,8 +5,7 @@ import { api, type Project } from '../api';
 import { useSession } from '../session';
 import { Icon } from '../icons';
 import { searchable } from '../format';
-import { STAGES, daysInStage, daysLabel, goesThrough, stageSummary, stageTitle } from '../projects';
-import type { Stage } from '../../../src/projects/stages';
+import { STAGES, daysInStage, daysLabel, stageStatus, stageTitle } from '../projects';
 
 type View = 'quadro' | 'lista';
 const VIEW_KEY = 'nove.projetos.ver';
@@ -214,6 +213,9 @@ function Board({ projects, openId, onOpen, onClose, onMove }: {
   );
 }
 
+/** "07/12/2026", in Brasília */
+const createdOn = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+
 const cardBefore = (cards: Project[], card: Project) => cards[cards.findIndex((c) => c.id === card.id) - 1];
 
 function Card({ project, open, onOpen, dragging, onDragStart, onDragOver }: {
@@ -224,13 +226,12 @@ function Card({ project, open, onOpen, dragging, onDragStart, onDragOver }: {
   onDragStart: () => void;
   onDragOver: (after: boolean) => void;
 }) {
-  const summary = stageSummary(project);
+  const status = stageStatus(project);
   const ref = useRef<HTMLButtonElement>(null);
   // An open card (from a link, or after moving it) is scrolled into view
   useEffect(() => {
     if (open) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
   }, [open, project.etapa]);
-  const optional = STAGES.filter((s): s is Stage & { optional: NonNullable<Stage['optional']> } => !!s.optional);
   return (
     <button
       ref={ref}
@@ -256,30 +257,10 @@ function Card({ project, open, onOpen, dragging, onDragStart, onDragOver }: {
           {project.cliente}
         </span>
       )}
-      {summary.length > 0 && (
-        <dl className="project-card-fields">
-          {summary.map((s) => (
-            <div key={s.label}>
-              <dt>{s.label}</dt>
-              <dd>{s.text}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <span className="project-card-foot">
-        <span className="project-card-line">
-          <Icon name="clock" size={14} />
-          {daysLabel(daysInStage(project))}
-        </span>
-        <span className="project-tags">
-          {optional
-            .filter((s) => goesThrough(project, s))
-            .map((s) => (
-              <span key={s.id} className="project-tag" title={s.title}>
-                {s.optional === 'aprovacao' ? 'Prefeitura' : 'Obra'}
-              </span>
-            ))}
-        </span>
+      <span className={`project-status tone-${status.tone}`}>{status.text}</span>
+      <span className="project-card-line">
+        <Icon name="clock" size={14} />
+        Criado em {createdOn(project.created_at)}
       </span>
     </button>
   );
@@ -302,7 +283,7 @@ function List({ projects, openId, onOpen }: { projects: Project[]; openId: strin
                 <th>Projeto</th>
                 <th>Etapa</th>
                 <th>Na etapa</th>
-                <th>Da etapa</th>
+                <th>Situação</th>
                 <th>Telefone</th>
                 <th>Endereço</th>
               </tr>
@@ -320,10 +301,8 @@ function List({ projects, openId, onOpen }: { projects: Project[]; openId: strin
                     <span className="stage-chip">{stageTitle(p.etapa)}</span>
                   </td>
                   <td className="nowrap">{daysLabel(daysInStage(p))}</td>
-                  <td className="muted">
-                    {stageSummary(p, 3)
-                      .map((s) => `${s.label}: ${s.text}`)
-                      .join(' · ') || '—'}
+                  <td>
+                    <span className={`project-status tone-${stageStatus(p).tone}`}>{stageStatus(p).text}</span>
                   </td>
                   <td className="nowrap">{p.telefone || '—'}</td>
                   <td className="muted">{p.endereco || '—'}</td>

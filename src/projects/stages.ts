@@ -53,6 +53,8 @@ export interface Stage {
   /** Only for projects that need it */
   optional?: OptionalFlag;
   fields: readonly StageField[];
+  /** Steps inside the stage's panel, each with its fields (by id), in order */
+  steps?: readonly { title: string; fields: readonly string[] }[];
 }
 
 const delivery = (stage: string): StageField[] => [
@@ -64,6 +66,11 @@ export const STAGES: readonly Stage[] = [
   {
     id: 'proposta',
     title: 'Proposta',
+    // First the presentation meeting is booked; then the proposal itself (the meeting only shown)
+    steps: [
+      { title: 'Agendamento', fields: ['reuniao', 'reuniao_convidados'] },
+      { title: 'Proposta', fields: ['valor', 'enviada', 'validade', 'arquivo'] },
+    ],
     fields: [
       {
         id: 'reuniao',
