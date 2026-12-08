@@ -4,6 +4,7 @@ import { adminEmail } from './access';
 import { briefingPdf } from './pdf';
 import { briefingFilename, inviteEmail } from './email';
 import { sendMail } from './resend';
+import { callName } from '../../src/briefing/contact';
 import { ALL_QUESTIONS, minutesFor, parseHidden, visibleQuestions } from '../../src/briefing/visibility';
 
 const MAX_NOTES = 20_000;
@@ -18,6 +19,7 @@ interface BriefingRow {
   answered_at: string | null;
   seen_at: string | null;
   nome: string;
+  saudacao: string;
   email: string;
   telefone: string;
   answers: string | null;
@@ -146,6 +148,7 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     const body = await readJson(request);
     if (!body) return json({ error: 'invalid_json' }, 400);
     const nome = field(body.nome);
+    const saudacao = field(body.saudacao);
     const telefone = field(body.telefone);
     const mail = field(body.email);
     if (!nome) return json({ error: 'missing_name' }, 400);
@@ -157,10 +160,10 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     const id = crypto.randomUUID();
     const token = newToken();
     await env.DB.prepare(
-      `INSERT INTO briefings (id, token, created_at, nome, email, telefone, hidden)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+      `INSERT INTO briefings (id, token, created_at, nome, saudacao, email, telefone, hidden)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
     )
-      .bind(id, token, new Date().toISOString(), nome, mail, telefone, JSON.stringify(hidden))
+      .bind(id, token, new Date().toISOString(), nome, saudacao, mail, telefone, JSON.stringify(hidden))
       .run();
     console.log('briefing invite created', { id, by: email });
     // The token lets the admin send the link right away ("Criar e enviar")
@@ -195,7 +198,7 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     if (!EMAIL_RE.test(row.email)) return json({ error: 'missing_email' }, 400);
     const hidden = parseHidden(row.hidden) ?? [];
     const link = `${env.FORM_URL}?c=${row.token}`;
-    const { subject, text, html } = inviteEmail(row.nome, link, minutesFor(visibleQuestions(hidden).length));
+    const { subject, text, html } = inviteEmail(callName(row.nome, row.saudacao), link, minutesFor(visibleQuestions(hidden).length));
     try {
       await sendMail(env, { to: row.email, replyTo: env.MAIL_TO, subject, text, html });
     } catch (e) {
@@ -217,7 +220,7 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     const body = await readJson(request);
     if (!body) return json({ error: 'invalid_json' }, 400);
     const now = new Date().toISOString();
-    let { notes, sent_at, seen_at, nome, email: mail, telefone } = row;
+    let { notes, sent_at, seen_at, nome, saudacao, email: mail, telefone } = row;
     let hidden = row.hidden;
 
     if (body.notes !== undefined) {
@@ -230,6 +233,7 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
     if (body.seen === true && row.answered_at) seen_at = seen_at ?? now;
     // The office owns the contact (the form doesn't ask for it), so it can be fixed at any time
     if (body.nome !== undefined) nome = field(body.nome) || nome;
+    if (body.saudacao !== undefined) saudacao = field(body.saudacao);
     if (body.telefone !== undefined) telefone = field(body.telefone);
     if (body.email !== undefined) {
       mail = field(body.email);
@@ -246,12 +250,12 @@ export async function handleAdmin(request: Request, env: Env, path: string): Pro
 
     await env.DB.prepare(
       `UPDATE briefings SET notes = ?1, sent_at = ?2, seen_at = ?3, nome = ?4, email = ?5, telefone = ?6,
-       hidden = ?7, updated_at = ?8 WHERE id = ?9`,
+       hidden = ?7, updated_at = ?8, saudacao = ?9 WHERE id = ?10`,
     )
-      .bind(notes, sent_at, seen_at, nome, mail, telefone, hidden, now, id)
+      .bind(notes, sent_at, seen_at, nome, mail, telefone, hidden, now, saudacao, id)
       .run();
     return json({
-      ok: true, notes, sent_at, seen_at, nome, email: mail, telefone,
+      ok: true, notes, sent_at, seen_at, nome, saudacao, email: mail, telefone,
       hidden: parseHidden(hidden) ?? [], updated_at: now,
     });
   }

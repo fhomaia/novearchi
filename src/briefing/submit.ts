@@ -7,6 +7,8 @@ const API_URL = (import.meta.env.VITE_BRIEFING_API_URL as string | undefined)?.r
 /** What the office registered for this personal link */
 export interface Invite {
   nome: string;
+  /** How to greet the client ("Ana e Pedro"); empty means the first word of `nome` */
+  saudacao?: string;
   email: string;
   telefone: string;
   answered: boolean;

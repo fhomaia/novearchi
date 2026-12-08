@@ -237,7 +237,12 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
 }
 .search:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
 .search input { flex: 1; border: 0; outline: none; background: transparent; font: inherit; font-size: 14px; color: var(--ink); }
-.select { height: 46px; border: 1px solid var(--line); border-radius: 23px; background: var(--card); padding: 0 14px; font: inherit; font-size: 14px; color: var(--ink); }
+.select {
+  height: 46px; border: 1px solid var(--line); border-radius: 23px; padding: 0 42px 0 16px; font: inherit; font-size: 14px; color: var(--ink);
+  /* Own arrow, so it sits away from the rounded edge (the browser's hugs the right border) */
+  appearance: none; cursor: pointer;
+  background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236e6869' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 18px center;
+}
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { border: 1px solid #e8e1de; border-radius: 20px; padding: 7px 14px; font-size: 13px; cursor: pointer; background: var(--card); }
 .chip.is-on { background: var(--blue); border-color: var(--blue); color: #fff; }
@@ -327,6 +332,7 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
   height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
   font: inherit; font-size: 14px; color: var(--ink);
 }
+.field-hint { font-size: 12px; color: var(--muted); }
 .contact-form { display: flex; flex-direction: column; gap: 12px; }
 .contact-form .side-title { margin-bottom: 0; }
 .contact-form .notes-foot { margin-top: 0; }
@@ -343,7 +349,21 @@ a.kpi:hover { color: var(--ink); box-shadow: 0 6px 18px rgba(57,53,54,.10); }
 .picker-summary { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px 10px; font-size: 14px; }
 .picker-box .picker { padding: 0 14px 14px; }
 .picker-copy { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 10px; }
-.picker-copy .select { height: 40px; width: 100%; }
+.search-pick { position: relative; }
+.search-pick-field {
+  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--muted);
+}
+.search-pick-field:focus-within { border-color: var(--orange-light); }
+.search-pick-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 14px; color: var(--ink); }
+.search-pick-list {
+  position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; max-height: 240px; overflow-y: auto;
+  margin: 0; padding: 4px; list-style: none; background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(0,0,0,.12);
+}
+.search-pick-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; font-size: 14px; cursor: pointer; }
+.search-pick-list li.is-active { background: var(--orange-soft); }
+.search-pick-list .search-pick-empty { cursor: default; }
 .picker { display: flex; flex-direction: column; gap: 10px; }
 .picker-hint { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .link-button { border: 0; background: none; padding: 0; color: var(--orange); font-weight: 500; font-size: 12px; cursor: pointer; }

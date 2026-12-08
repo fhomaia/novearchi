@@ -23,6 +23,7 @@ import { briefingImages } from '../briefing/images';
 import { minutesFor, visibleChapters } from '../briefing/visibility';
 import { AlreadyAnsweredError, fetchInvite, submitBriefing, type Invite } from '../briefing/submit';
 import { useTurnstile } from '../briefing/turnstile';
+import { callName } from '../briefing/contact';
 import '../styles/briefing.css';
 
 type Screen =
@@ -110,10 +111,11 @@ const CHECK = 'M5 12l5 5 9-10';
 const DARK_SWATCHES = ['#1c1a1b', '#6b4a32', '#2e3f8f', '#7a2a6e', '#6c3fa0', '#c8312b', '#2c5fb3', '#3f8a4a'];
 const QUICK_MONTHS: [number, string][] = [[0, 'Já'], [3, '3 meses'], [6, '6 meses'], [12, '1 ano'], [24, '2 anos']];
 
-const BriefingForm: React.FC<{ invite: string; prefill: Answers; hidden: string[] }> = ({
+const BriefingForm: React.FC<{ invite: string; prefill: Answers; hidden: string[]; greeting: string }> = ({
   invite,
   prefill,
   hidden,
+  greeting,
 }) => {
   const [flow] = useState(() => buildFlow(hidden));
   const { chapters, screens, DONE, REVIEW } = flow;
@@ -237,7 +239,8 @@ const BriefingForm: React.FC<{ invite: string; prefill: Answers; hidden: string[
   };
 
   const onColor = screen.kind === 'chapter';
-  const firstName = String(answers.nome ?? '').trim().split(/\s+/)[0];
+  // What the office chose to call the client ("Ana e Pedro"), or the first name
+  const firstName = greeting || callName(String(answers.nome ?? ''));
   const showSummaryButton = screen.kind === 'chapter' || screen.kind === 'question';
 
   const chapterLabel =
@@ -784,10 +787,10 @@ const PeopleEditor: React.FC<{
 
 type Gate =
   | { kind: 'loading' }
-  | { kind: 'ready'; invite: string; prefill: Answers; hidden: string[] }
+  | { kind: 'ready'; invite: string; prefill: Answers; hidden: string[]; greeting: string }
   | { kind: 'no-link' }
   | { kind: 'invalid' }
-  | { kind: 'answered'; nome: string }
+  | { kind: 'answered'; greeting: string }
   | { kind: 'error' };
 
 /** The contact the office registered: it names the client in the form and in the first resident */
@@ -838,8 +841,11 @@ const Briefing: React.FC = () => {
       .then((invite) => {
         if (!live) return;
         if (!invite) setGate({ kind: 'invalid' });
-        else if (invite.answered) setGate({ kind: 'answered', nome: invite.nome });
-        else setGate({ kind: 'ready', invite: token, prefill: prefillOf(invite), hidden: invite.hidden ?? [] });
+        else if (invite.answered) setGate({ kind: 'answered', greeting: callName(invite.nome, invite.saudacao) });
+        else setGate({
+          kind: 'ready', invite: token, prefill: prefillOf(invite), hidden: invite.hidden ?? [],
+          greeting: callName(invite.nome, invite.saudacao),
+        });
       })
       .catch((e) => {
         console.error(e);
@@ -857,10 +863,10 @@ const Briefing: React.FC = () => {
   }, [gate.kind]);
 
   if (gate.kind === 'ready') {
-    return <BriefingForm key={gate.invite} invite={gate.invite} prefill={gate.prefill} hidden={gate.hidden} />;
+    return <BriefingForm key={gate.invite} invite={gate.invite} prefill={gate.prefill} hidden={gate.hidden} greeting={gate.greeting} />;
   }
 
-  const firstName = gate.kind === 'answered' ? gate.nome.trim().split(/\s+/)[0] : '';
+  const firstName = gate.kind === 'answered' ? gate.greeting : '';
   return (
     <div className="briefing">
       <header className="briefing-header">

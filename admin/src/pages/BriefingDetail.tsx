@@ -3,14 +3,14 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, pdfUrl, type Briefing, type BriefingChanges } from '../api';
 import { useSession } from '../session';
 import { Icon } from '../icons';
-import { dateLong, firstName } from '../format';
+import { dateLong, firstName, maskPhone } from '../format';
 import { inviteLink, inviteMessage, statusOf, whatsappInvite } from '../status';
 import StatusChip from '../StatusChip';
 import { visibleChapters } from '../../../src/briefing/visibility';
 import QuestionPicker from '../QuestionPicker';
 import { minutesOf, questionsSummary } from '../questions';
 import { formatAnswer, labelFor } from '../../../src/briefing/answers';
-import { whatsappLink } from '../../../src/briefing/contact';
+import { callName, whatsappLink } from '../../../src/briefing/contact';
 
 type Saving = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -303,7 +303,7 @@ function InvitePanel({ briefing, onSave, onEmailed }: {
   };
   const token = briefing.token!;
   const link = inviteLink(token);
-  const message = inviteMessage(briefing.nome, token, minutesOf(briefing.hidden));
+  const message = inviteMessage(callName(briefing.nome, briefing.saudacao), token, minutesOf(briefing.hidden));
   const wa = whatsappInvite(briefing.telefone, message);
 
   const markSent = () => {
@@ -326,7 +326,7 @@ function InvitePanel({ briefing, onSave, onEmailed }: {
     <section className="panel invite">
       <h2>Link do briefing</h2>
       <p className="muted">
-        Envie este link para {firstName(briefing.nome) || 'o cliente'}. Ele abre o formulário com o nome, o telefone e o
+        Envie este link para {callName(briefing.nome, briefing.saudacao) || 'o cliente'}. Ele abre o formulário com o nome, o telefone e o
         e-mail já preenchidos, e só pode ser respondido uma vez.
       </p>
       <div className="invite-link">
@@ -466,16 +466,18 @@ function Notes({ initial, onSave }: { initial: string; onSave: (notes: string) =
 /** Contact the office keeps for the client; the form doesn't ask for it, so it is edited only here */
 function ContactForm({ briefing, onSave }: { briefing: Briefing; onSave: (c: BriefingChanges) => Promise<unknown> }) {
   const [nome, setNome] = useState(briefing.nome);
+  const [saudacao, setSaudacao] = useState(briefing.saudacao);
   const [telefone, setTelefone] = useState(briefing.telefone);
   const [email, setEmail] = useState(briefing.email);
   const [state, setState] = useState<Saving>('idle');
-  const changed = nome !== briefing.nome || telefone !== briefing.telefone || email !== briefing.email;
+  const changed =
+    nome !== briefing.nome || saudacao !== briefing.saudacao || telefone !== briefing.telefone || email !== briefing.email;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setState('saving');
     try {
-      await onSave({ nome, telefone, email });
+      await onSave({ nome, saudacao, telefone, email });
       setState('saved');
     } catch {
       setState('error');
@@ -490,8 +492,17 @@ function ContactForm({ briefing, onSave }: { briefing: Briefing; onSave: (c: Bri
         <input value={nome} onChange={(e) => setNome(e.target.value)} maxLength={200} required />
       </label>
       <label className="field">
+        <span>Como chamar no formulário</span>
+        <input
+          value={saudacao}
+          onChange={(e) => setSaudacao(e.target.value)}
+          placeholder={callName(nome) || 'Ex.: Ana e Pedro'}
+          maxLength={200}
+        />
+      </label>
+      <label className="field">
         <span>Telefone / WhatsApp</span>
-        <input type="tel" value={telefone} onChange={(e) => setTelefone(e.target.value)} maxLength={40} />
+        <input type="tel" value={telefone} onChange={(e) => setTelefone(maskPhone(e.target.value))} maxLength={40} />
       </label>
       <label className="field">
         <span>E-mail</span>
